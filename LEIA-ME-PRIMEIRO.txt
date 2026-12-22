@@ -1,0 +1,28 @@
+K.O.R.V.O. - KOSMOS OPTIMIZATION, ROCKETPY, VARIANCE & OBSERVATIONS
+Kosmos Rocketry - Skunk Works Division
+
+Este diretorio e o repositorio oficial do aplicativo K.O.R.V.O. conectado a:
+https://github.com/matheuskodes/KORVO
+
+COMECE POR AQUI
+1. Leia docs\FOGUETES-E-RELEASES.md para entender o catalogo de dados e o fluxo de release.
+   Para o passo a passo completo de como adicionar a Calliope (ou outros foguetes) e
+   configurar os Secrets no GitHub, leia docs\GUIA-PUBLICAR-FOGUETE-E-CONFIGURAR-SECRETS.md.
+2. Requisitos para build local: Node.js 22+, pnpm, JDK 21 (x64) e Android SDK Platform 36.
+3. Execute: pnpm install --frozen-lockfile
+4. Mantenha a chave oficial apenas localmente em: android\signing\kosmos-mari-release.jks
+5. Para gerar um APK localmente, clique duas vezes em GERAR-NOVO-APK.bat ou execute:
+   .\scripts\build-release-apk.ps1
+
+CATALOGO DE FOGUETES
+Os manifestos e dados oficiais ficam na pasta foguetes\ na raiz deste repositorio.
+Use `node .\scripts\new-rocket-package.mjs calliope "Calliope" --from=atlas` para criar
+uma pasta inicial, substitua todos os valores pelos dados reais do veiculo, sincronize com
+`node .\scripts\sync-rocket-catalog.mjs` e valide com `node .\scripts\validate-rocket-catalog.mjs`.
+
+ASSINATURA E COMPATIBILIDADE
+Nome do aplicativo: K.O.R.V.O.
+Versao inicial K.O.R.V.O.: 2.0.0 (versionCode 13)
+Application ID: br.com.codextruturas.consolevoo (mantido para atualizar diretamente por cima
+das instalacoes anteriores do MARI/KosmosPy usando a mesma chave oficial .jks).
+Nunca salve a chave .jks ou as senhas no Git.

@@ -1,0 +1,121 @@
+name: Gerar e publicar APK K.O.R.V.O.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar plataforma Android 36
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Conferir e sincronizar versão do aplicativo
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const gradle = fs.readFileSync("android/app/build.gradle", "utf8");
+            const name = gradle.match(/^\s*versionName\s+"([^"]+)"\s*$/m)?.[1];
+            const code = Number(gradle.match(/^\s*versionCode\s+(\d+)\s*$/m)?.[1]);
+            if (!name || !Number.isInteger(code)) {
+              console.error("versionName ou versionCode não encontrados em android/app/build.gradle.");
+              process.exit(1);
+            }
+            let releaseTag = `v${name}`;
+            if (process.env.EVENT_NAME === "push") {
+              const pushedTag = process.env.REF_NAME.replace(/^v/, "");
+              if (pushedTag !== name) {
+                console.error(`A tag enviada (${process.env.REF_NAME}) precisa corresponder ao versionName ("${name}") em android/app/build.gradle.`);
+                process.exit(1);
+              }
+              releaseTag = process.env.REF_NAME;
+            }
+            fs.writeFileSync("public/app-version.json", JSON.stringify({ versionCode: code, versionName: name }, null, 2) + "\n");
+            fs.appendFileSync(process.env.GITHUB_ENV, `APP_VERSION=${name}\nRELEASE_TAG=${releaseTag}\n`);
+            console.log(`Versão validada: K.O.R.V.O. ${name} (versionCode ${code}) -> tag ${releaseTag}`);
+          '
+
+      - name: Preparar chave de assinatura
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+        run: |
+          missing=""
+          [ -z "$ANDROID_RELEASE_KEYSTORE_BASE64" ] && missing="$missing ANDROID_RELEASE_KEYSTORE_BASE64"
+          [ -z "$ANDROID_RELEASE_STORE_PASSWORD" ] && missing="$missing ANDROID_RELEASE_STORE_PASSWORD"
+          [ -z "$ANDROID_RELEASE_KEY_PASSWORD" ] && missing="$missing ANDROID_RELEASE_KEY_PASSWORD"
+          [ -z "$ANDROID_RELEASE_KEY_ALIAS" ] && missing="$missing ANDROID_RELEASE_KEY_ALIAS"
+          if [ -n "$missing" ]; then
+            echo "Erro: Configure os seguintes Secrets em Settings -> Secrets and variables -> Actions:$missing"
+            exit 1
+          fi
+          mkdir -p android/signing
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > android/signing/kosmos-mari-release.jks
+          test -s android/signing/kosmos-mari-release.jks
+
+      - name: Instalar dependências
+        run: pnpm install --frozen-lockfile
+
+      - name: Validar catálogo e compilar APK assinado
+        env:
+          MARI_KEYSTORE_PATH: signing/kosmos-mari-release.jks
+          MARI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          MARI_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          MARI_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+        run: |
+          node scripts/validate-rocket-catalog.mjs
+          pnpm android:sync
+          cd android
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleRelease
+
+      - name: Publicar APK na Release do GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$apk"
+          asset="KORVO-${APP_VERSION}-release.apk"
+          cp "$apk" "$asset"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$asset" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$asset" --target "${{ github.sha }}" --generate-notes --title "K.O.R.V.O. ${APP_VERSION}"
+          fi
