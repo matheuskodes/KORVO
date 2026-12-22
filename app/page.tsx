@@ -68,6 +68,12 @@ import { Progress, ProgressLabel, ProgressValue } from '@/components/ui/progress
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TrajectoryMap3D } from '@/components/trajectory-map-3d';
 import {
+  downloadOfflineMapPack,
+  getOfflineMapStatus,
+  type MapCenter,
+  type OfflineMapMetadata,
+} from '@/lib/offline-map';
+import {
   downloadRocketPackage,
   fetchRocketCatalog,
   getInstalledRocket,
@@ -82,7 +88,6 @@ type FlightCase = 'nominal' | 'ballistic' | 'main_apogee' | 'drogue_only' | 'cus
 type Verbose = 'false' | 'true';
 type Vehicle = string;
 type OfflineState = 'checking' | 'not-ready' | 'preparing' | 'ready' | 'unsupported' | 'error';
-type CatalogState = 'checking' | 'ready' | 'offline' | 'error';
 
 type FormState = {
   [key: string]: string | number | boolean;
@@ -364,16 +369,6 @@ function DetailedPlotImage({ plot }: { plot: DetailedPlot }) {
 }
 /* oxlint-enable next/no-img-element */
 
-/* oxlint-disable next/no-img-element -- User-provided Kosmos brand asset is shared by the web and native builds. */
-function KosmosLogo({ compact = false }: { compact?: boolean }) {
-  return (
-    <div className={`grid shrink-0 place-items-center overflow-hidden bg-white ${compact ? 'h-10 w-14 rounded-xl p-1.5 shadow-sm ring-1 ring-black/10' : 'h-20 w-28 rounded-2xl p-2.5 shadow-xl shadow-black/25 ring-1 ring-white/15'}`}>
-      <img src="/branding/kosmos-logo.png" alt="Logo da Kosmos Rocketry" className="h-full w-full object-contain" />
-    </div>
-  );
-}
-/* oxlint-enable next/no-img-element */
-
 function DeveloperCredit({ className = '' }: { className?: string }) {
   return <p className={`text-center text-[11px] tracking-[0.08em] ${className}`}>Made by: André Becker - Skunk Works Division.</p>;
 }
@@ -403,15 +398,15 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
-  const [offlineState, setOfflineState] = useState<OfflineState>(nativeRuntime ? 'ready' : 'checking');
-  const [offlineProgress, setOfflineProgress] = useState(nativeRuntime ? 100 : 0);
-  const [offlineMessage, setOfflineMessage] = useState(nativeRuntime ? 'Motor e arquivos incorporados ao aplicativo.' : 'Verificando armazenamento offline…');
+  const [offlineState, setOfflineState] = useState<OfflineState>('checking');
+  const [offlineProgress, setOfflineProgress] = useState(0);
+  const [offlineMessage, setOfflineMessage] = useState('Verificando mapa 3D offline…');
+  const [offlineMapMeta, setOfflineMapMeta] = useState<OfflineMapMetadata | null>(null);
   const [savedAtmospheres, setSavedAtmospheres] = useState({ deimos: false, atlas: false });
   const [catalog, setCatalog] = useState<RocketCatalog | null>(null);
   const [bundledCatalog, setBundledCatalog] = useState<RocketCatalog | null>(null);
   const [installedRockets, setInstalledRockets] = useState<InstalledRocket[]>([]);
-  const [catalogState, setCatalogState] = useState<CatalogState>('checking');
-  const [catalogMessage, setCatalogMessage] = useState('Consultando o catálogo público…');
+  const [catalogMessage, setCatalogMessage] = useState('');
   const [downloadingRocket, setDownloadingRocket] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [updateNoticeOpen, setUpdateNoticeOpen] = useState(false);
@@ -447,20 +442,17 @@ export default function Home() {
         };
         setCatalog(visibleCatalog);
         localStorage.setItem('mari:rocket-catalog:v1', JSON.stringify(visibleCatalog));
-        setCatalogState('ready');
         const updates = remoteCatalog.foguetes.filter((entry) => {
           const installed = saved.find((rocket) => rocket.manifest.id === entry.id);
           const bundledVersion = bundled?.foguetes.find((item) => item.id === entry.id)?.versao_dados;
           const currentVersion = installed?.manifest.versao_dados ?? bundledVersion;
           return !currentVersion || currentVersion !== entry.versao_dados;
         });
-        setCatalogMessage(updates.length
-          ? `${updates.length} pacote${updates.length === 1 ? '' : 's'} novo${updates.length === 1 ? '' : 's'} disponível${updates.length === 1 ? '' : 'is'}.`
-          : 'Catálogo sincronizado. Os pacotes baixados ficam disponíveis sem internet.');
+        setCatalogMessage('');
         const dismissedVersion = localStorage.getItem('mari:catalog-notice-dismissed');
         const noticeVersion = updates.map((entry) => `${entry.id}@${entry.versao_dados}`).sort().join('|');
         if (updates.length && dismissedVersion !== noticeVersion) setUpdateNoticeOpen(true);
-      } catch (error) {
+      } catch {
         if (disposed) return;
         const savedCatalogText = localStorage.getItem('mari:rocket-catalog:v1');
         const savedPackages = await getInstalledRockets().catch(() => []);
@@ -469,8 +461,6 @@ export default function Home() {
         if (savedCatalogText) {
           try {
             setCatalog(JSON.parse(savedCatalogText) as RocketCatalog);
-            setCatalogState('offline');
-            setCatalogMessage('Sem internet. Exibindo o último catálogo consultado e os pacotes salvos.');
             return;
           } catch {
             localStorage.removeItem('mari:rocket-catalog:v1');
@@ -490,14 +480,7 @@ export default function Home() {
               manifesto: `${rocket.manifest.id}/manifest.json`,
             }));
           setCatalog({ ...bundled, foguetes: [...bundled.foguetes, ...retainedPackages].sort((a, b) => a.id.localeCompare(b.id)) });
-          setCatalogState('offline');
-          setCatalogMessage('Sem internet. Exibindo os dados incluídos no APK e os pacotes salvos.');
-          return;
         }
-        setCatalogState(savedPackages.length ? 'offline' : 'error');
-        setCatalogMessage(savedPackages.length
-          ? 'Sem internet. Os pacotes salvos continuam neste aparelho.'
-          : `Não foi possível consultar o catálogo: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
@@ -596,7 +579,25 @@ export default function Home() {
     navigator.serviceWorker?.addEventListener('controllerchange', onServiceWorkerControllerChange);
 
     async function initializeApplication() {
-      if (!nativeRuntime && 'serviceWorker' in navigator) {
+      const savedMapMeta = await getOfflineMapStatus().catch(() => null);
+      if (!disposed && savedMapMeta) {
+        setOfflineMapMeta(savedMapMeta);
+      }
+
+      if (nativeRuntime) {
+        if (!disposed) {
+          if (savedMapMeta) {
+            const sizeMb = (savedMapMeta.totalBytes / 1024 / 1024).toFixed(1).replace('.', ',');
+            setOfflineState('ready');
+            setOfflineProgress(100);
+            setOfflineMessage(`Mapa 3D salvo (${savedMapMeta.tileCount} blocos · ${sizeMb} MB, raio de ${savedMapMeta.radiusKm} km) com satélite e relevo disponíveis sem internet.`);
+          } else {
+            setOfflineState('not-ready');
+            setOfflineProgress(0);
+            setOfflineMessage('Motor RocketPy já está no APK. Baixe o recorte de 20 km do mapa 3D (~7 MB) para usar satélite e relevo sem internet.');
+          }
+        }
+      } else if ('serviceWorker' in navigator) {
         try {
           const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
           await registration.update();
@@ -608,7 +609,7 @@ export default function Home() {
           setOfflineState('error');
           setOfflineMessage(`Cache offline indisponível: ${registrationError instanceof Error ? registrationError.message : String(registrationError)}`);
         }
-      } else if (!nativeRuntime) {
+      } else {
         setOfflineState('unsupported');
         setOfflineMessage('Este navegador não oferece armazenamento offline.');
       }
@@ -802,50 +803,82 @@ export default function Home() {
     setError(null);
   }
 
-  async function prepareOffline() {
-    if (nativeRuntime) {
-      setOfflineState('ready');
-      setOfflineProgress(100);
-      setOfflineMessage('Motor e arquivos incorporados ao aplicativo.');
-      return;
+  function collectOfflineMapCenters(): MapCenter[] {
+    const centers: MapCenter[] = [
+      { label: 'Atlas', latitude: Number(ATLAS_FORM.latitude), longitude: Number(ATLAS_FORM.longitude) },
+      { label: 'DEIMOS II', latitude: Number(DEIMOS_FORM.latitude), longitude: Number(DEIMOS_FORM.longitude) },
+      { label: 'Cenário atual', latitude: Number(form.latitude), longitude: Number(form.longitude) },
+    ];
+    for (const storageKey of ['rocket:atlas:last-form:v2', 'rocket:deimos:last-form']) {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { latitude?: string | number; longitude?: string | number };
+          centers.push({
+            label: storageKey.includes('atlas') ? 'Atlas salvo' : 'DEIMOS salvo',
+            latitude: Number(parsed.latitude),
+            longitude: Number(parsed.longitude),
+          });
+        }
+      } catch {
+        // Ignore malformed local form state.
+      }
     }
+    for (const rocket of installedRockets) {
+      centers.push({
+        label: rocket.manifest.nome,
+        latitude: Number(rocket.manifest.ambiente.latitude),
+        longitude: Number(rocket.manifest.ambiente.longitude),
+      });
+    }
+    return centers;
+  }
+
+  async function prepareOffline() {
     if (!online) {
       setOfflineState('error');
-      setOfflineMessage('Conecte-se à internet uma vez para baixar o pacote offline.');
-      return;
-    }
-    if (!('serviceWorker' in navigator)) {
-      setOfflineState('unsupported');
-      setOfflineMessage('Este navegador não oferece armazenamento offline.');
+      setOfflineMessage('Conecte-se à internet para baixar ou atualizar o mapa 3D offline.');
       return;
     }
 
     setOfflineState('preparing');
     setOfflineProgress(1);
-    setOfflineMessage('Iniciando o armazenamento offline…');
+    setOfflineMessage('Iniciando download do mapa 3D (satélite + relevo)…');
     try {
+      await navigator.storage?.persist?.();
+      const centers = collectOfflineMapCenters();
+      const meta = await downloadOfflineMapPack(centers, (completed, total, label) => {
+        setOfflineState('preparing');
+        setOfflineProgress(Math.max(1, Math.round((completed / Math.max(total, 1)) * 100)));
+        setOfflineMessage(label);
+      });
+      setOfflineMapMeta(meta);
+
+      if (nativeRuntime) {
+        const sizeMb = (meta.totalBytes / 1024 / 1024).toFixed(1).replace('.', ',');
+        setOfflineState('ready');
+        setOfflineProgress(100);
+        setOfflineMessage(`Mapa 3D salvo (${meta.tileCount} blocos · ${sizeMb} MB, raio de ${meta.radiusKm} km) com satélite e relevo disponíveis sem internet.`);
+        return;
+      }
+
+      if (!('serviceWorker' in navigator)) {
+        const sizeMb = (meta.totalBytes / 1024 / 1024).toFixed(1).replace('.', ',');
+        setOfflineState('ready');
+        setOfflineProgress(100);
+        setOfflineMessage(`Mapa 3D salvo (${meta.tileCount} blocos · ${sizeMb} MB) neste navegador.`);
+        return;
+      }
+
       const registration = serviceWorkerRef.current ?? await navigator.serviceWorker.ready;
       serviceWorkerRef.current = registration;
-      await navigator.storage?.persist?.();
       const runtimeAssets = performance
         .getEntriesByType('resource')
         .map((entry) => entry.name)
         .filter((asset) => asset.startsWith(window.location.origin));
       const activeWorker = registration.active ?? registration.waiting;
       if (!activeWorker) throw new Error('O serviço offline ainda está iniciando. Tente novamente em alguns segundos.');
-      const mapCenters = [DEIMOS_FORM, ATLAS_FORM, form]
-        .map((mapForm) => ({
-          latitude: Number(mapForm.latitude),
-          longitude: Number(mapForm.longitude),
-        }))
-        .filter((center, index, centers) =>
-          Number.isFinite(center.latitude) &&
-          Number.isFinite(center.longitude) &&
-          centers.findIndex((candidate) =>
-            Math.abs(candidate.latitude - center.latitude) < 0.0001 &&
-            Math.abs(candidate.longitude - center.longitude) < 0.0001,
-          ) === index,
-        );
+      const mapCenters = centers.map((center) => ({ latitude: center.latitude, longitude: center.longitude }));
       activeWorker.postMessage({ type: 'PREPARE_OFFLINE', runtimeAssets, mapCenters });
     } catch (offlineError) {
       setOfflineState('error');
@@ -1075,23 +1108,27 @@ export default function Home() {
 
   const installedCalliope = installedRockets.find((rocket) => rocket.manifest.id === 'calliope') ?? null;
   const catalogCalliope = catalog?.foguetes.find((entry) => entry.id === 'calliope') ?? null;
+  const extraInstalledRockets = installedRockets.filter((rocket) => !['atlas', 'deimos-ii', 'calliope'].includes(rocket.manifest.id));
+  const pendingCatalogUpdates = (catalog?.foguetes ?? []).filter((entry) => {
+    const installed = installedRockets.find((rocket) => rocket.manifest.id === entry.id);
+    const bundledVersion = bundledCatalog?.foguetes.find((item) => item.id === entry.id)?.versao_dados;
+    return (installed?.manifest.versao_dados ?? bundledVersion) !== entry.versao_dados;
+  });
 
   if (!vehicle) {
     return (
       <main className={`min-h-screen bg-[#08090c] px-4 py-8 text-white sm:px-6 lg:grid lg:place-items-center lg:py-12 ${nativeRuntime ? 'native-safe-area-page' : ''}`}>
+        {nativeRuntime ? <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-40 h-11 bg-gradient-to-b from-[#08090c] via-[#08090c]/92 to-transparent" /> : null}
         <div className="mx-auto w-full max-w-5xl">
           <div className="mb-8 text-center sm:mb-10">
-            <div className="mx-auto mb-5 flex w-fit items-center gap-3 rounded-3xl border border-white/10 bg-white/[0.045] p-3 pr-5 text-left">
-              <KosmosLogo />
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-white/50">Equipe</p>
-                <p className="mt-1 font-heading text-lg font-semibold tracking-tight sm:text-xl">Kosmos Rocketry</p>
-              </div>
+            <div className="mx-auto mb-6 w-full max-w-2xl rounded-3xl border border-white/12 bg-white/[0.04] px-5 py-5 text-center shadow-xl shadow-black/30 sm:px-8 sm:py-6">
+              <p className="text-xs font-bold uppercase tracking-[0.34em] text-cyan-300/85 sm:text-sm">EQUIPE</p>
+              <p className="mt-1.5 font-heading text-[clamp(1.75rem,7.2vw,3.1rem)] leading-tight font-bold tracking-tight text-white">Kosmos Rocketry</p>
             </div>
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-cyan-300/85">K.O.R.V.O.</p>
-            <h1 className="mt-2 font-heading text-2xl font-semibold tracking-tight sm:text-4xl">Kosmos Optimization, RocketPy, Variance &amp; Observations</h1>
-            <h2 className="mt-7 font-heading text-xl font-semibold tracking-tight text-white/90 sm:text-2xl">Qual foguete será simulado?</h2>
-            <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-white/60">Cada veículo mantém seus próprios parâmetros, atmosfera salva e últimos resultados neste aparelho.</p>
+            <h1 className="mt-2 font-heading text-xl font-semibold tracking-tight text-white/95 sm:text-3xl">Kosmos Optimization, RocketPy, Variance &amp; Observations</h1>
+            <h2 className="mt-6 font-heading text-lg font-semibold tracking-tight text-white/90 sm:text-2xl">Qual foguete será simulado?</h2>
+            <p className="mx-auto mt-2.5 max-w-xl text-sm leading-6 text-white/60">Cada veículo mantém seus próprios parâmetros, atmosfera salva e últimos resultados neste aparelho.</p>
           </div>
 
           <div className="grid gap-4 md:grid-cols-3">
@@ -1122,89 +1159,100 @@ export default function Home() {
               <h2 className="mt-1 font-heading text-3xl font-semibold">CALLIOPE</h2>
               <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-purple-100">{installedCalliope ? 'Abrir console' : 'Abrir seção'} <ArrowUpRight className="size-4 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" /></div>
             </button>
+
+            {extraInstalledRockets.map((extraRocket) => (
+              <button key={extraRocket.manifest.id} type="button" onClick={() => openDownloadedRocket(extraRocket)} className="group min-h-64 rounded-3xl border border-cyan-400/35 bg-[radial-gradient(circle_at_top_right,rgba(34,211,238,0.25),transparent_17rem),linear-gradient(145deg,#08151d,#102634)] p-6 text-left shadow-2xl shadow-cyan-950/30 transition hover:-translate-y-1 hover:border-cyan-300/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 sm:p-8">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="grid size-12 place-items-center rounded-2xl bg-cyan-500 text-slate-950 shadow-lg shadow-cyan-950/40"><Rocket className="size-6" /></div>
+                </div>
+                <p className="mt-10 text-xs font-semibold uppercase tracking-[0.16em] text-cyan-200/75">Dados v{extraRocket.manifest.versao_dados}</p>
+                <h2 className="mt-1 font-heading text-3xl font-semibold uppercase">{extraRocket.manifest.nome}</h2>
+                <div className="mt-5 flex items-center gap-2 text-sm font-semibold text-cyan-100">Abrir console <ArrowUpRight className="size-4 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" /></div>
+              </button>
+            ))}
           </div>
 
-          <section aria-label="Catálogo de foguetes" className="mt-5 rounded-2xl border border-white/10 bg-white/[0.045] p-4 sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="font-heading text-lg font-semibold">Catálogo de foguetes</h2>
-                <p className="mt-1 text-xs leading-5 text-white/55">{catalogMessage}</p>
-              </div>
-              <Badge variant="outline" className={catalogState === 'ready' ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-200' : 'border-white/10 text-white/55'}>
-                {catalogState === 'checking' ? 'Consultando' : catalogState === 'ready' ? 'Sincronizado' : catalogState === 'offline' ? 'Offline' : 'Indisponível'}
-              </Badge>
-            </div>
-            {catalog?.foguetes.length ? <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {catalog.foguetes.map((entry) => {
-                const installed = installedRockets.find((rocket) => rocket.manifest.id === entry.id);
-                const bundledVersion = bundledCatalog?.foguetes.find((item) => item.id === entry.id)?.versao_dados;
-                const currentVersion = installed?.manifest.versao_dados ?? bundledVersion;
-                const updateAvailable = currentVersion !== entry.versao_dados;
-                const savedOffline = installed?.manifest.versao_dados === entry.versao_dados;
-                const includedInApk = !installed && bundledVersion === entry.versao_dados;
-                return <article key={entry.id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{entry.nome}</p>
-                    <p className="mt-1 text-xs text-white/50">Dados v{entry.versao_dados} · {savedOffline ? 'salvo offline' : includedInApk ? 'incluído no APK' : currentVersion ? `versão local ${currentVersion}` : 'novo pacote'}</p>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    {installed && !['atlas', 'deimos-ii'].includes(entry.id) ? <Button type="button" size="sm" variant="outline" onClick={() => openDownloadedRocket(installed)}>Abrir</Button> : null}
-                    <Button type="button" size="sm" variant={updateAvailable ? 'default' : 'outline'} disabled={!updateAvailable || !online || downloadingRocket !== null} onClick={() => void installRocketPackage(entry)}>
-                      {downloadingRocket === entry.id ? <Activity className="animate-pulse" /> : updateAvailable ? <Download /> : <CheckCircle2 />}
-                      {downloadingRocket === entry.id ? `${downloadProgress}%` : updateAvailable ? 'Baixar' : 'Pronto offline'}
-                    </Button>
-                  </div>
-                </article>;
-              })}
-            </div> : catalogState === 'checking' ? <p className="mt-4 text-sm text-white/50">Carregando os foguetes publicados…</p> : <p className="mt-4 text-sm text-white/50">O catálogo não está disponível e ainda não há uma cópia local.</p>}
-            <p className="mt-3 text-[11px] leading-5 text-white/40">Os pacotes baixados ficam armazenados neste aparelho. A simulação de novos foguetes usa os componentes declarados no manifesto; formatos de componente fora do suporte do RocketPy no K.O.R.V.O. precisam de uma atualização do APK.</p>
-          </section>
-
           <Dialog open={updateNoticeOpen} onOpenChange={(open) => { if (!open) dismissCatalogNotice(); }}>
-            <DialogContent>
+            <DialogContent className="dark border-white/15 bg-[#101726] text-white">
               <DialogHeader>
-                <DialogTitle>Há dados de foguete disponíveis</DialogTitle>
-                <DialogDescription>Escolha os pacotes que deseja baixar. Depois do download, os arquivos ficam disponíveis offline neste aparelho.</DialogDescription>
+                <DialogTitle>{pendingCatalogUpdates.length ? 'Atualizações disponíveis' : 'Nova versão do K.O.R.V.O.'}</DialogTitle>
+                <DialogDescription className="text-white/65">
+                  {pendingCatalogUpdates.length
+                    ? 'Escolha os pacotes de foguete que deseja baixar para uso offline.'
+                    : 'Uma nova versão do aplicativo está pronta no GitHub.'}
+                </DialogDescription>
               </DialogHeader>
-              <div className="max-h-64 space-y-2 overflow-y-auto">
-                {(catalog?.foguetes ?? []).filter((entry) => {
-                  const installed = installedRockets.find((rocket) => rocket.manifest.id === entry.id);
-                  const bundledVersion = bundledCatalog?.foguetes.find((item) => item.id === entry.id)?.versao_dados;
-                  return (installed?.manifest.versao_dados ?? bundledVersion) !== entry.versao_dados;
-                }).map((entry) => <div key={entry.id} className="flex items-center justify-between gap-3 rounded-lg border p-3">
-                  <div className="min-w-0"><p className="truncate font-medium">{entry.nome}</p><p className="text-xs text-muted-foreground">Dados v{entry.versao_dados}</p></div>
-                  <Button type="button" size="sm" disabled={!online || downloadingRocket !== null} onClick={() => void installRocketPackage(entry)}>{downloadingRocket === entry.id ? `${downloadProgress}%` : 'Baixar'}</Button>
-                </div>)}
-              </div>
-              {apkUpdate ? <div className="rounded-xl border border-primary/20 bg-primary/[0.05] p-3">
-                <p className="font-semibold">Nova versão do aplicativo: {apkUpdate.versionName}</p>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">O Android vai confirmar a instalação depois do download.</p>
-                <Button type="button" className="mt-3 w-full" onClick={() => void downloadApkUpdate()}><Download />Baixar APK</Button>
-              </div> : null}
+              {pendingCatalogUpdates.length ? (
+                <div className="max-h-64 space-y-2 overflow-y-auto">
+                  {pendingCatalogUpdates.map((entry) => (
+                    <div key={entry.id} className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-white/[0.04] p-3">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-white">{entry.nome}</p>
+                        <p className="text-xs text-white/60">Dados v{entry.versao_dados}</p>
+                      </div>
+                      <Button type="button" size="sm" className="bg-[#1687ed] text-white hover:bg-[#2b96f5]" disabled={!online || downloadingRocket !== null} onClick={() => void installRocketPackage(entry)}>
+                        {downloadingRocket === entry.id ? `${downloadProgress}%` : 'Baixar'}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {catalogMessage ? <p className="text-xs text-cyan-200/85">{catalogMessage}</p> : null}
+              {apkUpdate ? (
+                <div className="rounded-xl border border-cyan-400/30 bg-cyan-500/10 p-3.5">
+                  <p className="font-semibold text-white">Nova versão do aplicativo: {apkUpdate.versionName}</p>
+                  <p className="mt-1 text-xs leading-5 text-white/70">O Android vai confirmar a instalação depois do download.</p>
+                  <Button type="button" className="mt-3 w-full bg-[#1687ed] text-white hover:bg-[#2b96f5]" onClick={() => void downloadApkUpdate()}><Download />Baixar APK</Button>
+                </div>
+              ) : null}
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={dismissCatalogNotice}>Agora não</Button>
+                <Button type="button" variant="outline" className="border-white/20 bg-white/[0.06] text-white hover:bg-white/12" onClick={dismissCatalogNotice}>Agora não</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
 
-          <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.045] p-4 sm:flex sm:items-center sm:justify-between sm:gap-5 sm:p-5">
-            <div className="flex min-w-0 items-start gap-3">
-              <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${offlineState === 'ready' ? 'bg-emerald-400/15 text-emerald-300' : 'bg-white/[0.07] text-white/70'}`}><HardDrive className="size-5" /></div>
-              <div className="min-w-0">
+          <div className="mt-5 rounded-2xl border border-white/12 bg-white/[0.045] p-4 sm:flex sm:items-center sm:justify-between sm:gap-5 sm:p-5">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${offlineState === 'ready' ? 'bg-emerald-400/15 text-emerald-300' : offlineState === 'preparing' ? 'bg-cyan-400/15 text-cyan-300' : 'bg-white/[0.08] text-white/75'}`}><HardDrive className="size-5" /></div>
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-semibold">Modo offline</p>
-                  <Badge variant="outline" className={offlineState === 'ready' ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-200' : 'border-white/10 text-white/55'}>{offlineState === 'ready' ? 'Pronto' : offlineState === 'preparing' ? `${offlineProgress}%` : 'Requer preparação'}</Badge>
+                  <p className="font-semibold text-white">Modo offline · Mapa 3D</p>
+                  <Badge variant="outline" className={offlineState === 'ready' ? 'border-emerald-400/30 bg-emerald-400/12 text-emerald-200' : offlineState === 'preparing' ? 'border-cyan-400/30 bg-cyan-400/12 text-cyan-200' : 'border-amber-300/30 bg-amber-400/10 text-amber-200'}>
+                    {offlineState === 'ready' ? 'Mapa salvo' : offlineState === 'preparing' ? `${offlineProgress}%` : offlineState === 'error' ? 'Tentar novamente' : 'Mapa pendente'}
+                  </Badge>
                 </div>
-                <p className="mt-1 text-xs leading-5 text-white/55">{offlineMessage} {nativeRuntime ? 'O mapa offline será incorporado na atualização do APK.' : 'O primeiro preparo baixa aproximadamente 100 MB e inclui um recorte de 20 km do mapa.'}</p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <Badge variant="outline" className="border-white/10 text-white/50">DEIMOS: {savedAtmospheres.deimos ? 'atmosfera salva' : 'sem atmosfera salva'}</Badge>
-                  <Badge variant="outline" className="border-white/10 text-white/50">Atlas: {savedAtmospheres.atlas ? 'atmosfera salva' : 'sem atmosfera salva'}</Badge>
+                <p className="mt-1 text-xs leading-5 text-white/65">{offlineMessage}</p>
+                {offlineState === 'preparing' ? (
+                  <Progress value={offlineProgress} className="mt-3 text-white">
+                    <ProgressLabel className="text-xs text-white/70">Baixando satélite e relevo</ProgressLabel>
+                    <ProgressValue className="text-xs text-white/80" />
+                  </Progress>
+                ) : null}
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <Badge variant="outline" className={offlineMapMeta ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-200' : 'border-white/15 text-white/60'}>
+                    Mapa 3D: {offlineMapMeta ? 'satélite + relevo salvos' : 'ainda não baixado'}
+                  </Badge>
+                  <Badge variant="outline" className="border-white/15 text-white/60">DEIMOS: {savedAtmospheres.deimos ? 'atmosfera salva' : 'sem atmosfera salva'}</Badge>
+                  <Badge variant="outline" className="border-white/15 text-white/60">Atlas: {savedAtmospheres.atlas ? 'atmosfera salva' : 'sem atmosfera salva'}</Badge>
                 </div>
               </div>
             </div>
-            <Button type="button" variant={offlineState === 'ready' ? 'outline' : 'default'} onClick={() => void prepareOffline()} disabled={nativeRuntime || offlineState === 'preparing' || offlineState === 'unsupported' || !online} className="mt-4 w-full shrink-0 sm:mt-0 sm:w-auto">
+            <Button
+              type="button"
+              onClick={() => void prepareOffline()}
+              disabled={offlineState === 'preparing' || offlineState === 'unsupported' || !online}
+              className={`mt-4 h-11 w-full shrink-0 rounded-xl font-semibold sm:mt-0 sm:w-auto ${
+                offlineState === 'ready'
+                  ? 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25 disabled:border-white/15 disabled:bg-white/[0.06] disabled:text-white/55'
+                  : 'bg-[#1687ed] text-white hover:bg-[#2b96f5] disabled:bg-white/10 disabled:text-white/50'
+              }`}
+            >
               {offlineState === 'preparing' ? <Activity className="animate-pulse" /> : offlineState === 'ready' ? <CheckCircle2 /> : <Download />}
-              {nativeRuntime ? 'Incorporado ao APK' : offlineState === 'ready' ? 'Atualizar pacote' : offlineState === 'preparing' ? 'Preparando…' : 'Preparar offline'}
+              {offlineState === 'preparing'
+                ? `Baixando ${offlineProgress}%…`
+                : offlineState === 'ready'
+                  ? (online ? 'Atualizar mapa 3D' : 'Mapa salvo offline')
+                  : (online ? 'Baixar mapa 3D' : 'Requer internet')}
             </Button>
           </div>
 

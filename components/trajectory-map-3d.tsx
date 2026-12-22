@@ -219,7 +219,9 @@ export function TrajectoryMap3D({
             {playback.ready ? (
               <Badge className={vehicle === 'atlas'
                 ? 'border-blue-300/30 bg-blue-500/80 text-white backdrop-blur-md hover:bg-blue-500/80'
-                : 'border-pink-300/30 bg-pink-500/80 text-white backdrop-blur-md hover:bg-pink-500/80'}>
+                : vehicle === 'calliope'
+                  ? 'border-purple-300/30 bg-purple-500/80 text-white backdrop-blur-md hover:bg-purple-500/80'
+                  : 'border-pink-300/30 bg-pink-500/80 text-white backdrop-blur-md hover:bg-pink-500/80'}>
                 <Play className="size-3.5" /> Animação 6-DOF
               </Badge>
             ) : null}

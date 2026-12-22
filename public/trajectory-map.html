@@ -87,6 +87,88 @@
         const TERRAIN_URL =
           'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
         const TERRAIN_MAX_LEVEL = 13;
+        const OFFLINE_MAP_DB_NAME = 'korvo-offline-map-v1';
+        const OFFLINE_MAP_DB_VERSION = 1;
+        const OFFLINE_TILES_STORE = 'tiles';
+        const OFFLINE_META_STORE = 'meta';
+        let offlineTileDbPromise = null;
+        let usedCachedOfflineTiles = false;
+
+        function openOfflineTileDb() {
+          if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+          if (offlineTileDbPromise) return offlineTileDbPromise;
+          offlineTileDbPromise = new Promise((resolve) => {
+            try {
+              const request = indexedDB.open(OFFLINE_MAP_DB_NAME, OFFLINE_MAP_DB_VERSION);
+              request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains(OFFLINE_TILES_STORE)) {
+                  db.createObjectStore(OFFLINE_TILES_STORE, { keyPath: 'url' });
+                }
+                if (!db.objectStoreNames.contains(OFFLINE_META_STORE)) {
+                  db.createObjectStore(OFFLINE_META_STORE, { keyPath: 'id' });
+                }
+              };
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => {
+                offlineTileDbPromise = null;
+                resolve(null);
+              };
+            } catch {
+              offlineTileDbPromise = null;
+              resolve(null);
+            }
+          });
+          return offlineTileDbPromise;
+        }
+
+        async function getCachedTileBlob(url) {
+          const db = await openOfflineTileDb();
+          if (!db) return null;
+          return new Promise((resolve) => {
+            try {
+              const tx = db.transaction(OFFLINE_TILES_STORE, 'readonly');
+              const req = tx.objectStore(OFFLINE_TILES_STORE).get(url);
+              req.onsuccess = () => resolve(req.result?.blob ?? null);
+              req.onerror = () => resolve(null);
+            } catch {
+              resolve(null);
+            }
+          });
+        }
+
+        async function putCachedTileBlob(url, blob) {
+          const db = await openOfflineTileDb();
+          if (!db || !blob) return;
+          try {
+            const tx = db.transaction(OFFLINE_TILES_STORE, 'readwrite');
+            tx.objectStore(OFFLINE_TILES_STORE).put({
+              url,
+              blob,
+              size: blob.size,
+              savedAt: Date.now(),
+            });
+          } catch {
+            // Ignore background cache write errors.
+          }
+        }
+
+        async function fetchTileBlobWithOfflineCache(url) {
+          const cachedBlob = await getCachedTileBlob(url);
+          if (cachedBlob) {
+            if (!navigator.onLine) usedCachedOfflineTiles = true;
+            return cachedBlob;
+          }
+          if (!navigator.onLine) {
+            usedCachedOfflineTiles = true;
+            throw new Error('Bloco de mapa fora da área salva offline.');
+          }
+          const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const blob = await response.blob();
+          void putCachedTileBlob(url, blob);
+          return blob;
+        }
         const HEIGHTMAP_SIZE = 64;
         const RECOVERY_INFLATION_DURATION_S = 1.8;
         const RECOVERY_FLIP_DURATION_S = 2.4;
@@ -181,7 +263,7 @@
           if (providerName !== 'sentinel-terrain') {
             throw new Error(`Provedor de mapa desconhecido: ${providerName}`);
           }
-          return new Cesium.UrlTemplateImageryProvider({
+          const provider = new Cesium.UrlTemplateImageryProvider({
             url: SATELLITE_URL,
             minimumLevel: 0,
             maximumLevel: 14,
@@ -189,12 +271,24 @@
             credit:
               'EOxCloudless by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025)',
           });
+          provider.requestImage = function (x, y, level) {
+            const url = SATELLITE_URL
+              .replace('{z}', String(level))
+              .replace('{y}', String(y))
+              .replace('{x}', String(x));
+            return fetchTileBlobWithOfflineCache(url).then((blob) =>
+              createImageBitmap(blob, {
+                imageOrientation: 'flipY',
+                premultiplyAlpha: 'none',
+              }),
+            );
+          };
+          return provider;
         }
 
         async function decodeTerrariumTile(url) {
-          const response = await fetch(url);
-          if (!response.ok) throw new Error(`Elevação indisponível: HTTP ${response.status}`);
-          const bitmap = await createImageBitmap(await response.blob());
+          const blob = await fetchTileBlobWithOfflineCache(url);
+          const bitmap = await createImageBitmap(blob);
           const canvas = document.createElement('canvas');
           canvas.width = bitmap.width;
           canvas.height = bitmap.height;
@@ -1081,7 +1175,7 @@
         ) {
           const rawPoints = readTrajectory(kmlContent);
           const points = await addGroundHeights(rawPoints);
-          const accent = Cesium.Color.fromCssColorString(vehicle === 'atlas' ? '#5ba6ff' : '#ff1493');
+          const accent = Cesium.Color.fromCssColorString(vehicle === 'atlas' ? '#5ba6ff' : vehicle === 'calliope' ? '#b56bff' : '#ff1493');
           const positions = Cesium.Cartesian3.fromDegreesArrayHeights(
             points.flatMap((point) => [point.longitude, point.latitude, point.absoluteAltitude]),
           );
@@ -1140,7 +1234,7 @@
           notify('TRAJECTORY_MAP_RENDERED', {
             pointCount: points.length,
             mapProvider: ACTIVE_MAP_PROVIDER,
-            offline: !navigator.onLine,
+            offline: !navigator.onLine || usedCachedOfflineTiles,
           });
         }
 

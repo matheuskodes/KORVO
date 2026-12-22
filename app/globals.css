@@ -54,16 +54,16 @@ body {
 }
 
 .native-safe-area-header {
-  padding-top: max(env(safe-area-inset-top, 0px), 24px);
+  padding-top: max(env(safe-area-inset-top, 0px), 36px);
 }
 
 .native-safe-area-page {
-  padding-top: max(env(safe-area-inset-top, 0px), 24px);
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
+  padding-top: max(env(safe-area-inset-top, 0px), 40px);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
 }
 
 .native-safe-area-bottom {
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 24px);
 }
 
 :root {
