@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(KmlExporterPlugin.class);
         registerPlugin(ExternalLinkPlugin.class);
+        registerPlugin(BackNavigationPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

@@ -210,6 +210,7 @@ type KmlExporterPlugin = {
 
 const KmlExporter = registerPlugin<KmlExporterPlugin>('KmlExporter');
 const ExternalLink = registerPlugin<{ open(options: { url: string }): Promise<void> }>('ExternalLink');
+const BackNavigation = registerPlugin<{ setEnabled(options: { enabled: boolean }): Promise<void> }>('BackNavigation');
 
 const DEIMOS_FORM: FormState = {
   launch_date: '2026-09-03',
@@ -726,6 +727,43 @@ export default function Home() {
     setError(null);
   }
 
+  useEffect(() => {
+    const canGoBackToHome = vehicle !== null || updateNoticeOpen;
+    if (nativeRuntime) {
+      void BackNavigation.setEnabled({ enabled: canGoBackToHome }).catch(() => {});
+      const handleNativeBack = () => {
+        if (updateNoticeOpen) {
+          setUpdateNoticeOpen(false);
+          return;
+        }
+        if (vehicle !== null) {
+          setVehicle(null);
+          setSelectedRocket(null);
+          setResult(null);
+          setError(null);
+        }
+      };
+      window.addEventListener('korvo:native-back', handleNativeBack);
+      return () => {
+        window.removeEventListener('korvo:native-back', handleNativeBack);
+      };
+    }
+
+    if (vehicle !== null && window.history.state?.korvoView !== vehicle) {
+      window.history.pushState({ korvoView: vehicle }, '');
+    }
+    const handlePopState = () => {
+      setVehicle(null);
+      setSelectedRocket(null);
+      setResult(null);
+      setError(null);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [nativeRuntime, vehicle, updateNoticeOpen]);
+
   function chooseCalliope() {
     const installedCalliope = installedRockets.find((rocket) => rocket.manifest.id === 'calliope');
     if (installedCalliope) {
@@ -1182,19 +1220,18 @@ export default function Home() {
 
   if (vehicle === 'calliope' && !selectedRocket) {
     return (
-      <main data-vehicle="calliope" className={`min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(168,85,247,0.24),transparent_34rem),linear-gradient(180deg,#08040f_0%,#130824_100%)] text-white ${nativeRuntime ? 'native-safe-area-bottom' : ''}`}>
-        <header className={`sticky top-0 z-30 border-b border-purple-400/20 bg-[#0b0514]/85 backdrop-blur-xl ${nativeRuntime ? 'native-safe-area-header' : ''}`}>
+      <main data-vehicle="calliope" className={`min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(168,85,247,0.28),transparent_34rem),radial-gradient(circle_at_bottom_right,rgba(139,92,246,0.18),transparent_32rem),linear-gradient(180deg,#0f061e_0%,#1b0b34_100%)] text-foreground ${nativeRuntime ? 'native-safe-area-bottom' : ''}`}>
+        <header className={`sticky top-0 z-30 border-b border-purple-400/25 bg-[#100620]/90 backdrop-blur-xl ${nativeRuntime ? 'native-safe-area-header' : ''}`}>
           <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
-              <KosmosLogo compact />
+              <Button type="button" variant="outline" size="sm" className="min-h-11 min-w-11 shrink-0 rounded-xl border-purple-300/30 bg-purple-950/55 text-purple-100 hover:bg-purple-900/60" aria-label="Voltar para o painel principal" title="Voltar para o painel principal" onClick={changeVehicle}><ArrowLeft className="size-5" /></Button>
               <div className="min-w-0">
                 <h1 className="truncate font-heading text-base font-semibold tracking-tight sm:text-lg">K.O.R.V.O. · CALLIOPE</h1>
-                <p className="hidden text-xs text-purple-200/65 sm:block">Kosmos Optimization, RocketPy, Variance &amp; Observations</p>
+                <p className="hidden text-xs text-muted-foreground sm:block">Kosmos Optimization, RocketPy, Variance &amp; Observations</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" className="min-h-11 min-w-11 shrink-0 border-purple-300/25 bg-purple-950/40 text-purple-100 hover:bg-purple-900/50" aria-label="Voltar para a seleção de foguete" title="Voltar para a seleção de foguete" onClick={changeVehicle}><ArrowLeft /> <span className="hidden sm:inline">Trocar veículo</span></Button>
-              <Badge variant="outline" className={online ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200' : 'border-purple-300/20 text-purple-200/70'}>{online ? <Cloud /> : <CloudOff />}{online ? 'Online' : 'Sem sinal'}</Badge>
+              <Badge variant="outline" className={online ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200' : 'border-white/20 bg-white/[0.06] text-white/80'}>{online ? <Cloud /> : <CloudOff />}{online ? 'Online' : 'Sem sinal'}</Badge>
             </div>
           </div>
         </header>
@@ -1246,27 +1283,26 @@ export default function Home() {
   }
 
   return (
-    <main data-vehicle={vehicle} className={`min-h-screen text-foreground ${vehicle === 'atlas' ? 'bg-[radial-gradient(circle_at_top_left,rgba(35,137,226,0.17),transparent_32rem),linear-gradient(180deg,#edf3f8_0%,#dce5ed_100%)]' : vehicle === 'calliope' ? 'bg-[radial-gradient(circle_at_top_left,rgba(168,85,247,0.22),transparent_32rem),linear-gradient(180deg,#08040f_0%,#130824_100%)]' : 'bg-[radial-gradient(circle_at_top_left,rgba(255,20,147,0.18),transparent_32rem),linear-gradient(180deg,#070609_0%,#110a0f_100%)]'} ${nativeRuntime ? 'native-safe-area-bottom' : ''}`}>
-      <header className={`sticky top-0 z-30 border-b backdrop-blur-xl ${nativeRuntime ? 'native-safe-area-header' : ''} ${vehicle === 'atlas' ? 'border-white/70 bg-[#edf3f8]/90' : vehicle === 'calliope' ? 'border-purple-400/20 bg-[#0b0514]/85' : 'border-pink-400/15 bg-black/85'}`}>
+    <main data-vehicle={vehicle} className={`min-h-screen text-foreground ${vehicle === 'atlas' ? 'bg-[radial-gradient(circle_at_top_left,rgba(56,159,255,0.28),transparent_34rem),radial-gradient(circle_at_bottom_right,rgba(22,135,237,0.18),transparent_32rem),linear-gradient(180deg,#061120_0%,#0b1e38_100%)]' : vehicle === 'calliope' ? 'bg-[radial-gradient(circle_at_top_left,rgba(168,85,247,0.28),transparent_34rem),radial-gradient(circle_at_bottom_right,rgba(139,92,246,0.18),transparent_32rem),linear-gradient(180deg,#0f061e_0%,#1b0b34_100%)]' : 'bg-[radial-gradient(circle_at_top_left,rgba(255,28,151,0.28),transparent_34rem),radial-gradient(circle_at_bottom_right,rgba(219,39,119,0.18),transparent_32rem),linear-gradient(180deg,#160611_0%,#260a1d_100%)]'} ${nativeRuntime ? 'native-safe-area-bottom' : ''}`}>
+      <header className={`sticky top-0 z-30 border-b backdrop-blur-xl ${nativeRuntime ? 'native-safe-area-header' : ''} ${vehicle === 'atlas' ? 'border-[#48a7ff]/25 bg-[#071426]/90' : vehicle === 'calliope' ? 'border-purple-400/25 bg-[#100620]/90' : 'border-pink-400/25 bg-[#170612]/90'}`}>
         <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
-            <KosmosLogo compact />
+            <Button type="button" variant="outline" size="sm" className="min-h-11 min-w-11 shrink-0 rounded-xl border-border/80 bg-card/80 text-foreground hover:bg-accent" aria-label="Voltar para o painel principal" title="Voltar para o painel principal" onClick={changeVehicle}><ArrowLeft className="size-5" /></Button>
             <div className="min-w-0">
               <h1 className="truncate font-heading text-base font-semibold tracking-tight sm:text-lg">K.O.R.V.O. · {vehicle === 'atlas' ? 'ATLAS' : vehicle === 'calliope' ? (selectedRocket?.manifest.nome ?? 'CALLIOPE') : (selectedRocket?.manifest.nome ?? 'DEIMOS II')}</h1>
               <p className="hidden text-xs text-muted-foreground sm:block">Kosmos Optimization, RocketPy, Variance &amp; Observations</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" className="min-h-11 min-w-11 shrink-0" aria-label="Voltar para a seleção de foguete" title="Voltar para a seleção de foguete" onClick={changeVehicle}><ArrowLeft /> <span className="hidden sm:inline">Trocar veículo</span></Button>
-            <Badge variant="outline" className={online ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : ''}>{online ? <Cloud /> : <CloudOff />}{online ? 'Online' : 'Sem sinal'}</Badge>
-            <Badge variant="outline" className={ready ? 'hidden border-emerald-300 bg-emerald-50 text-emerald-800 sm:inline-flex' : 'hidden sm:inline-flex'}>{ready ? <CheckCircle2 /> : <Activity className="animate-pulse" />}{ready ? 'Motor pronto' : 'Preparando'}</Badge>
+            <Badge variant="outline" className={online ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200' : 'border-white/20 bg-white/[0.06] text-white/80'}>{online ? <Cloud /> : <CloudOff />}{online ? 'Online' : 'Sem sinal'}</Badge>
+            <Badge variant="outline" className={ready ? 'hidden border-emerald-400/35 bg-emerald-500/15 text-emerald-200 sm:inline-flex' : 'hidden border-white/20 bg-white/[0.06] text-white/80 sm:inline-flex'}>{ready ? <CheckCircle2 /> : <Activity className="animate-pulse" />}{ready ? 'Motor pronto' : 'Preparando'}</Badge>
           </div>
         </div>
       </header>
 
       <div className="mx-auto grid max-w-[1500px] gap-5 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(350px,430px)_minmax(0,1fr)] lg:px-8 lg:py-7">
         <section aria-label="Parâmetros de voo">
-          <Card className="border-0 bg-white/88 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06] lg:sticky lg:top-[84px]">
+          <Card className="border border-border/80 bg-card/95 lg:sticky lg:top-[84px]">
             <CardHeader className="border-b border-border/70 pb-4">
               <CardTitle className="flex items-center gap-2 text-lg"><SlidersHorizontal className="size-4 text-primary" />Configuração do cenário</CardTitle>
               <CardDescription>{selectedRocket ? selectedRocket.manifest.descricao ?? selectedRocket.manifest.nome : vehicle === 'atlas' ? 'Atlas com motor Proton.' : 'DEIMOS II com motor FAÍSCA POWER.'}</CardDescription>
@@ -1277,41 +1313,41 @@ export default function Home() {
                 <fieldset className="space-y-3">
                   <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">Lançamento</legend>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field id="launch_date" label="Data"><Input id="launch_date" type="date" value={form.launch_date} onChange={(e) => updateField('launch_date', e.target.value)} className="h-10 bg-white" required /></Field>
-                    <Field id="launch_time" label="Hora" unit="São Paulo"><Input id="launch_time" type="time" value={form.launch_time} onChange={(e) => updateField('launch_time', e.target.value)} className="h-10 bg-white" required /></Field>
+                    <Field id="launch_date" label="Data"><Input id="launch_date" type="date" value={form.launch_date} onChange={(e) => updateField('launch_date', e.target.value)} className="h-10 bg-background/85 text-foreground" required /></Field>
+                    <Field id="launch_time" label="Hora" unit="São Paulo"><Input id="launch_time" type="time" value={form.launch_time} onChange={(e) => updateField('launch_time', e.target.value)} className="h-10 bg-background/85 text-foreground" required /></Field>
                   </div>
                   {vehicle === 'atlas' || selectedRocket ? <div className="grid grid-cols-2 gap-3">
-                    <Field id="latitude" label="Latitude" unit="graus"><Input id="latitude" type="number" inputMode="decimal" step="0.000001" min="-90" max="90" value={form.latitude} onChange={(e) => updateField('latitude', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
-                    <Field id="longitude" label="Longitude" unit="graus"><Input id="longitude" type="number" inputMode="decimal" step="0.000001" min="-180" max="180" value={form.longitude} onChange={(e) => updateField('longitude', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
+                    <Field id="latitude" label="Latitude" unit="graus"><Input id="latitude" type="number" inputMode="decimal" step="0.000001" min="-90" max="90" value={form.latitude} onChange={(e) => updateField('latitude', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
+                    <Field id="longitude" label="Longitude" unit="graus"><Input id="longitude" type="number" inputMode="decimal" step="0.000001" min="-180" max="180" value={form.longitude} onChange={(e) => updateField('longitude', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
                   </div> : null}
-                  <Field id="atmosphere_mode" label="Atmosfera"><NativeSelect id="atmosphere_mode" value={form.atmosphere_mode} onChange={(e) => updateField('atmosphere_mode', e.target.value as FormState['atmosphere_mode'])} className="w-full [&_select]:h-10 [&_select]:bg-white"><NativeSelectOption value="forecast">Previsão · Open-Meteo</NativeSelectOption><NativeSelectOption value="standard">Atmosfera padrão · sem vento</NativeSelectOption></NativeSelect></Field>
+                  <Field id="atmosphere_mode" label="Atmosfera"><NativeSelect id="atmosphere_mode" value={form.atmosphere_mode} onChange={(e) => updateField('atmosphere_mode', e.target.value as FormState['atmosphere_mode'])} className="w-full [&_select]:h-10 [&_select]:bg-background/85 [&_select]:text-foreground"><NativeSelectOption value="forecast">Previsão · Open-Meteo</NativeSelectOption><NativeSelectOption value="standard">Atmosfera padrão · sem vento</NativeSelectOption></NativeSelect></Field>
                 </fieldset>
 
                 {selectedRocket ? <fieldset className="space-y-3 border-t border-border/70 pt-4">
                   <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">Parâmetros do foguete</legend>
                   <div className="grid grid-cols-2 gap-3">
                     {selectedRocket.manifest.campos_formulario.map((field) => <Field key={field.id} id={field.id} label={field.rotulo} unit={field.unidade}>
-                      <Input id={field.id} type="number" inputMode="decimal" step="any" min={field.minimo} max={field.maximo} value={String(form[field.id] ?? field.valor_inicial)} onChange={(event) => updateField(field.id as keyof FormState, event.target.value as never)} className="h-10 bg-white font-mono" required />
+                      <Input id={field.id} type="number" inputMode="decimal" step="any" min={field.minimo} max={field.maximo} value={String(form[field.id] ?? field.valor_inicial)} onChange={(event) => updateField(field.id as keyof FormState, event.target.value as never)} className="h-10 bg-background/85 text-foreground font-mono" required />
                     </Field>)}
                   </div>
                 </fieldset> : <>
                 <fieldset className="space-y-3 border-t border-border/70 pt-4">
                   <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">{vehicle === 'atlas' ? 'Foguete sem motor · origem no nariz' : 'Foguete sem motor'}</legend>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field id="rocket_mass_kg" label="Massa" unit="kg"><Input id="rocket_mass_kg" type="number" inputMode="decimal" step="0.001" min="0.1" value={form.rocket_mass_kg} onChange={(e) => updateField('rocket_mass_kg', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
-                    {vehicle === 'atlas' ? <Field id="cg_reference_m" label="CG desde o nariz" unit="m"><Input id="cg_reference_m" type="number" inputMode="decimal" step="0.001" min="0" max="2.707" value={form.cg_reference_m} onChange={(e) => updateField('cg_reference_m', e.target.value)} className="h-10 bg-white font-mono" required /></Field> : <Field id="cg_from_tail_m" label="CG desde a cauda" unit="m"><Input id="cg_from_tail_m" type="number" inputMode="decimal" step="0.001" min="0" max="1.5" value={form.cg_from_tail_m} onChange={(e) => updateField('cg_from_tail_m', e.target.value)} className="h-10 bg-white font-mono" required /></Field>}
+                    <Field id="rocket_mass_kg" label="Massa" unit="kg"><Input id="rocket_mass_kg" type="number" inputMode="decimal" step="0.001" min="0.1" value={form.rocket_mass_kg} onChange={(e) => updateField('rocket_mass_kg', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
+                    {vehicle === 'atlas' ? <Field id="cg_reference_m" label="CG desde o nariz" unit="m"><Input id="cg_reference_m" type="number" inputMode="decimal" step="0.001" min="0" max="2.707" value={form.cg_reference_m} onChange={(e) => updateField('cg_reference_m', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field> : <Field id="cg_from_tail_m" label="CG desde a cauda" unit="m"><Input id="cg_from_tail_m" type="number" inputMode="decimal" step="0.001" min="0" max="1.5" value={form.cg_from_tail_m} onChange={(e) => updateField('cg_from_tail_m', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>}
                   </div>
                   {vehicle === 'atlas' ? <div className="grid grid-cols-2 gap-3">
-                    <Field id="inertia_xx_kg_m2" label="Inércia Ixx = Iyy" unit="kg·m²"><Input id="inertia_xx_kg_m2" type="number" inputMode="decimal" step="0.001" min="0.001" value={form.inertia_xx_kg_m2} onChange={(e) => updateField('inertia_xx_kg_m2', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
-                    <Field id="inertia_zz_kg_m2" label="Inércia Izz" unit="kg·m²"><Input id="inertia_zz_kg_m2" type="number" inputMode="decimal" step="0.00001" min="0.00001" value={form.inertia_zz_kg_m2} onChange={(e) => updateField('inertia_zz_kg_m2', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
+                    <Field id="inertia_xx_kg_m2" label="Inércia Ixx = Iyy" unit="kg·m²"><Input id="inertia_xx_kg_m2" type="number" inputMode="decimal" step="0.001" min="0.001" value={form.inertia_xx_kg_m2} onChange={(e) => updateField('inertia_xx_kg_m2', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
+                    <Field id="inertia_zz_kg_m2" label="Inércia Izz" unit="kg·m²"><Input id="inertia_zz_kg_m2" type="number" inputMode="decimal" step="0.00001" min="0.00001" value={form.inertia_zz_kg_m2} onChange={(e) => updateField('inertia_zz_kg_m2', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
                   </div> : null}
                 </fieldset>
 
                 {vehicle === 'atlas' ? <fieldset className="space-y-3 border-t border-border/70 pt-4">
                   <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">Motor Proton</legend>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field id="grain_density_kg_m3" label="Densidade do grão" unit="kg/m³"><Input id="grain_density_kg_m3" type="number" inputMode="decimal" step="0.001" min="1" value={form.grain_density_kg_m3} onChange={(e) => updateField('grain_density_kg_m3', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
-                    <Field id="grain_separation_m" label="Separação dos grãos" unit="m"><Input id="grain_separation_m" type="number" inputMode="decimal" step="0.001" min="0" value={form.grain_separation_m} onChange={(e) => updateField('grain_separation_m', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
+                    <Field id="grain_density_kg_m3" label="Densidade do grão" unit="kg/m³"><Input id="grain_density_kg_m3" type="number" inputMode="decimal" step="0.001" min="1" value={form.grain_density_kg_m3} onChange={(e) => updateField('grain_density_kg_m3', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
+                    <Field id="grain_separation_m" label="Separação dos grãos" unit="m"><Input id="grain_separation_m" type="number" inputMode="decimal" step="0.001" min="0" value={form.grain_separation_m} onChange={(e) => updateField('grain_separation_m', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
                   </div>
                 </fieldset> : null}
                 </>}
@@ -1319,20 +1355,20 @@ export default function Home() {
                 <fieldset className="space-y-3 border-t border-border/70 pt-4">
                   <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">Rampa</legend>
                   <div className="grid grid-cols-3 gap-3">
-                    <Field id="inclination_deg" label="Inclinação" unit="graus"><Input id="inclination_deg" type="number" inputMode="decimal" step="0.1" min="1" max="90" value={form.inclination_deg} onChange={(e) => updateField('inclination_deg', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
-                    <Field id="rail_length_m" label="Comprimento" unit="m"><Input id="rail_length_m" type="number" inputMode="decimal" step="0.1" min="0.1" value={form.rail_length_m} onChange={(e) => updateField('rail_length_m', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
-                    <Field id="heading_deg" label="Rumo" unit="graus"><Input id="heading_deg" type="number" inputMode="decimal" step="1" min="0" max="360" value={form.heading_deg} onChange={(e) => updateField('heading_deg', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
+                    <Field id="inclination_deg" label="Inclinação" unit="graus"><Input id="inclination_deg" type="number" inputMode="decimal" step="0.1" min="1" max="90" value={form.inclination_deg} onChange={(e) => updateField('inclination_deg', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
+                    <Field id="rail_length_m" label="Comprimento" unit="m"><Input id="rail_length_m" type="number" inputMode="decimal" step="0.1" min="0.1" value={form.rail_length_m} onChange={(e) => updateField('rail_length_m', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
+                    <Field id="heading_deg" label="Rumo" unit="graus"><Input id="heading_deg" type="number" inputMode="decimal" step="1" min="0" max="360" value={form.heading_deg} onChange={(e) => updateField('heading_deg', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
                   </div>
                 </fieldset>
 
                 <fieldset className="space-y-3 border-t border-border/70 pt-4">
                   <legend className="mb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">Recuperação e análise</legend>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field id="flight_case" label="Flight case"><NativeSelect id="flight_case" value={form.flight_case} onChange={(e) => updateField('flight_case', e.target.value as FlightCase)} className="w-full [&_select]:h-10 [&_select]:bg-white">{(selectedRocket?.manifest.casos_voo ?? ['nominal', 'ballistic', 'main_apogee', ...(vehicle === 'atlas' ? ['drogue_only'] : ['custom'])]).map((flightCase) => <NativeSelectOption key={flightCase} value={flightCase}>{flightCase === 'nominal' ? 'Nominal' : flightCase === 'ballistic' ? 'Balístico' : flightCase === 'main_apogee' ? 'Main no apogeu' : flightCase === 'drogue_only' ? 'Somente drogue' : flightCase === 'custom' ? 'Customizado' : flightCase}</NativeSelectOption>)}</NativeSelect></Field>
-                    <Field id="number_of_simulations" label="Simulações" unit="1–100"><Input id="number_of_simulations" type="number" inputMode="numeric" step="1" min="1" max="100" value={form.number_of_simulations} onChange={(e) => updateField('number_of_simulations', e.target.value)} className="h-10 bg-white font-mono" required /></Field>
+                    <Field id="flight_case" label="Flight case"><NativeSelect id="flight_case" value={form.flight_case} onChange={(e) => updateField('flight_case', e.target.value as FlightCase)} className="w-full [&_select]:h-10 [&_select]:bg-background/85 [&_select]:text-foreground">{(selectedRocket?.manifest.casos_voo ?? ['nominal', 'ballistic', 'main_apogee', ...(vehicle === 'atlas' ? ['drogue_only'] : ['custom'])]).map((flightCase) => <NativeSelectOption key={flightCase} value={flightCase}>{flightCase === 'nominal' ? 'Nominal' : flightCase === 'ballistic' ? 'Balístico' : flightCase === 'main_apogee' ? 'Main no apogeu' : flightCase === 'drogue_only' ? 'Somente drogue' : flightCase === 'custom' ? 'Customizado' : flightCase}</NativeSelectOption>)}</NativeSelect></Field>
+                    <Field id="number_of_simulations" label="Simulações" unit="1–100"><Input id="number_of_simulations" type="number" inputMode="numeric" step="1" min="1" max="100" value={form.number_of_simulations} onChange={(e) => updateField('number_of_simulations', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field>
                   </div>
-                  {form.flight_case === 'custom' ? <Field id="custom_altitude_m" label="Altitude de acionamento" unit="m AGL"><Input id="custom_altitude_m" type="number" inputMode="decimal" step="1" min="1" value={form.custom_altitude_m} onChange={(e) => updateField('custom_altitude_m', e.target.value)} className="h-10 bg-white font-mono" required /></Field> : null}
-                  <Field id="verbose" label="Gerar gráficos?"><NativeSelect id="verbose" value={form.verbose} onChange={(e) => updateField('verbose', e.target.value as Verbose)} className="w-full [&_select]:h-10 [&_select]:bg-white"><NativeSelectOption value="false">Não</NativeSelectOption><NativeSelectOption value="true">Sim</NativeSelectOption></NativeSelect></Field>
+                  {form.flight_case === 'custom' ? <Field id="custom_altitude_m" label="Altitude de acionamento" unit="m AGL"><Input id="custom_altitude_m" type="number" inputMode="decimal" step="1" min="1" value={form.custom_altitude_m} onChange={(e) => updateField('custom_altitude_m', e.target.value)} className="h-10 bg-background/85 text-foreground font-mono" required /></Field> : null}
+                  <Field id="verbose" label="Gerar gráficos?"><NativeSelect id="verbose" value={form.verbose} onChange={(e) => updateField('verbose', e.target.value as Verbose)} className="w-full [&_select]:h-10 [&_select]:bg-background/85 [&_select]:text-foreground"><NativeSelectOption value="false">Não</NativeSelectOption><NativeSelectOption value="true">Sim</NativeSelectOption></NativeSelect></Field>
                   {form.verbose === 'true' ? <p className="text-xs leading-5 text-muted-foreground">Gera as figuras detalhadas do RocketPy. Essa etapa usa mais memória e pode levar alguns segundos extras.</p> : null}
                   <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/[0.04] p-3">
                     <Checkbox
@@ -1358,7 +1394,7 @@ export default function Home() {
         </section>
 
         <section aria-label="Resultados" className="min-w-0 space-y-5">
-          <Card className={`border-0 text-white ring-white/10 ${vehicle === 'atlas' ? 'bg-[#1c354b] shadow-[0_18px_60px_rgba(20,54,84,0.2)]' : vehicle === 'calliope' ? 'bg-[#180a2e] shadow-[0_18px_60px_rgba(168,85,247,0.18)] ring-purple-400/20' : 'bg-[#120810] shadow-[0_18px_60px_rgba(255,20,147,0.13)] ring-pink-400/15'}`}>
+          <Card data-status-banner="true" className={`text-white ${vehicle === 'atlas' ? 'border border-[#48a7ff]/30 bg-[#102a4c] shadow-[0_18px_60px_rgba(22,135,237,0.24)]' : vehicle === 'calliope' ? 'border border-purple-400/30 bg-[#261047] shadow-[0_18px_60px_rgba(168,85,247,0.24)]' : 'border border-pink-400/30 bg-[#300d24] shadow-[0_18px_60px_rgba(255,20,147,0.22)]'}`}>
             <CardContent className="py-0">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-3"><div className="grid size-10 place-items-center rounded-xl bg-white/10">{ready ? <CheckCircle2 className="size-5 text-emerald-300" /> : <Activity className="size-5 animate-pulse text-emerald-300" />}</div><div><p className="font-medium">{status}</p><p className="mt-0.5 text-xs text-white/60">O primeiro carregamento pode levar alguns instantes.</p></div></div>
@@ -1370,9 +1406,9 @@ export default function Home() {
 
           {result ? (
             <>
-              {result.atmosphere_warning ? <Alert className="border-amber-300 bg-amber-50"><CloudOff /><AlertTitle>Atmosfera salva utilizada</AlertTitle><AlertDescription>{result.atmosphere_warning}</AlertDescription></Alert> : null}
-              <Card className="border-0 bg-white/88 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06]">
-                <CardHeader><CardTitle className="flex items-center gap-2 text-lg"><Activity className="size-4 text-primary" />Resultado determinístico</CardTitle><CardDescription>{form.flight_case === 'ballistic' ? 'Voo sem acionamento de paraquedas.' : 'Voo com sistema de recuperação configurado.'}</CardDescription><CardAction><Badge className="bg-emerald-100 text-emerald-900">Concluído</Badge></CardAction></CardHeader>
+              {result.atmosphere_warning ? <Alert className="border-amber-400/40 bg-amber-500/15 text-amber-100 [&_[data-slot=alert-description]]:text-amber-100/85"><CloudOff /><AlertTitle>Atmosfera salva utilizada</AlertTitle><AlertDescription>{result.atmosphere_warning}</AlertDescription></Alert> : null}
+              <Card className="border border-border/80 bg-card/95">
+                <CardHeader><CardTitle className="flex items-center gap-2 text-lg"><Activity className="size-4 text-primary" />Resultado determinístico</CardTitle><CardDescription>{form.flight_case === 'ballistic' ? 'Voo sem acionamento de paraquedas.' : 'Voo com sistema de recuperação configurado.'}</CardDescription><CardAction><Badge className="border border-emerald-400/35 bg-emerald-500/15 text-emerald-200">Concluído</Badge></CardAction></CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
                     <Metric icon={ArrowUpRight} label="Apogeu AGL" value={formatNumber(result.deterministic.apogee_agl_m, ' m')} emphasis />
@@ -1388,7 +1424,7 @@ export default function Home() {
                 </CardContent>
               </Card>
 
-              <Card className="border-0 bg-white/88 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06]">
+              <Card className="border border-border/80 bg-card/95">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2 text-lg"><MapPinned className="size-4 text-primary" />Trajetória no mapa 3D</CardTitle>
                   <CardDescription>Imagem Sentinel-2 em cores naturais sobre o relevo real, com lançamento, apogeu, impacto e projeção até o solo.</CardDescription>
@@ -1420,7 +1456,7 @@ export default function Home() {
                 </CardContent>
               </Card>
 
-              <Card className="border-0 bg-white/88 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06]">
+              <Card className="border border-border/80 bg-card/95">
                 <CardHeader><CardTitle className="flex items-center gap-2 text-lg"><Wind className="size-4 text-primary" />Condições de vento</CardTitle><CardDescription>A direção indica de onde o vento vem; o rumo indica para onde ele sopra.</CardDescription><CardAction><Badge variant="secondary">Perfil AGL</Badge></CardAction></CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -1434,12 +1470,12 @@ export default function Home() {
               </Card>
 
               <div className="grid gap-5 xl:grid-cols-2">
-                <Card className="border-0 bg-white/88 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06]">
+                <Card className="border border-border/80 bg-card/95">
                   <CardHeader><CardTitle>Perfil de voo</CardTitle><CardDescription>Altitude e velocidade ao longo do tempo.</CardDescription></CardHeader>
                   <CardContent><ChartContainer config={trajectoryConfig} className="h-[280px] w-full aspect-auto"><LineChart data={trajectory} margin={{ left: 4, right: 10, top: 8, bottom: 0 }}><CartesianGrid vertical={false} strokeDasharray="3 3" /><XAxis dataKey="time_s" tickLine={false} axisLine={false} tickMargin={8} unit=" s" /><YAxis yAxisId="altitude" tickLine={false} axisLine={false} width={52} unit=" m" /><YAxis yAxisId="speed" orientation="right" tickLine={false} axisLine={false} width={50} unit=" m/s" /><ChartTooltip content={<ChartTooltipContent />} /><Line yAxisId="altitude" type="monotone" dataKey="altitude_agl_m" stroke="var(--color-altitude_agl_m)" strokeWidth={2.5} dot={false} /><Line yAxisId="speed" type="monotone" dataKey="speed_m_s" stroke="var(--color-speed_m_s)" strokeWidth={2} dot={false} /></LineChart></ChartContainer></CardContent>
                 </Card>
 
-                <Card className="border-0 bg-white/88 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06]">
+                <Card className="border border-border/80 bg-card/95">
                   <CardHeader><CardTitle>{result.monte_carlo ? 'Dispersão de impacto' : 'Monte Carlo não solicitado'}</CardTitle><CardDescription>{result.monte_carlo ? `${result.monte_carlo.count} simulações seriais no aparelho.` : 'Selecione mais de uma simulação para calcular a dispersão.'}</CardDescription></CardHeader>
                   <CardContent>
                     {result.monte_carlo ? <><ChartContainer config={impactConfig} className="h-[240px] w-full aspect-auto"><ScatterChart margin={{ left: 4, right: 12, top: 8, bottom: 0 }}><CartesianGrid strokeDasharray="3 3" /><XAxis type="number" dataKey="x_m" name="Leste/Oeste" unit=" m" tickLine={false} /><YAxis type="number" dataKey="y_m" name="Norte/Sul" unit=" m" tickLine={false} width={56} /><ZAxis range={[50, 50]} /><ChartTooltip cursor={{ strokeDasharray: '3 3' }} content={<ChartTooltipContent />} /><Scatter name="Impacto" data={result.monte_carlo.impact_points} fill="var(--color-impact)" /></ScatterChart></ChartContainer><div className="mt-4 grid grid-cols-2 gap-3"><Metric icon={ArrowUpRight} label="Apogeu médio" value={formatNumber(result.monte_carlo.apogee_agl_m.mean, ' m')} /><Metric icon={Gauge} label="Impacto médio" value={formatNumber(result.monte_carlo.impact_velocity_m_s.mean, ' m/s')} /></div></> : <div className="grid min-h-[280px] place-items-center rounded-xl border border-dashed border-border bg-muted/35 p-8 text-center"><div><div className="mx-auto mb-3 grid size-11 place-items-center rounded-full bg-primary/10 text-primary"><MapPinned className="size-5" /></div><p className="font-medium">Pronto para análise estocástica</p><p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">Aumente “Simulações” para gerar a área de dispersão.</p></div></div>}
@@ -1447,14 +1483,14 @@ export default function Home() {
                 </Card>
               </div>
 
-              <Card className="border-0 bg-white/88 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06]">
+              <Card className="border border-border/80 bg-card/95">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2 text-lg"><Images className="size-4 text-primary" />Gráficos completos do RocketPy</CardTitle>
                   <CardDescription>Figuras detalhadas do RocketPy, recalculadas para este cenário.</CardDescription>
                   <CardAction><Badge variant="secondary">{result.detailed_plots.length ? `${result.detailed_plots.length} figuras` : result.plot_warning ? 'Falha ao gerar' : detailedPlotsRequested ? 'Execute novamente' : 'Não solicitados'}</Badge></CardAction>
                 </CardHeader>
                 <CardContent>
-                  {result.plot_warning ? <Alert className="mb-4 border-amber-300 bg-amber-50"><AlertTriangle /><AlertTitle>Gráficos indisponíveis</AlertTitle><AlertDescription>{result.plot_warning}</AlertDescription></Alert> : null}
+                  {result.plot_warning ? <Alert className="mb-4 border-amber-400/40 bg-amber-500/15 text-amber-100 [&_[data-slot=alert-description]]:text-amber-100/85"><AlertTriangle /><AlertTitle>Gráficos indisponíveis</AlertTitle><AlertDescription>{result.plot_warning}</AlertDescription></Alert> : null}
                   {result.detailed_plots.length ? (
                     <Accordion multiple defaultValue={['atmosphere']} className="overflow-hidden rounded-xl border border-border/70">
                       {PLOT_GROUPS.map((group) => {
@@ -1504,7 +1540,7 @@ export default function Home() {
               </Card>
             </>
           ) : (
-            <Card className="min-h-[520px] border-0 bg-white/75 shadow-[0_18px_60px_rgba(42,54,47,0.08)] ring-black/[0.06]">
+            <Card className="min-h-[520px] border border-border/80 bg-card/95">
               <CardContent className="grid flex-1 place-items-center py-14 text-center"><div className="max-w-md"><div className="mx-auto mb-5 grid size-16 place-items-center rounded-2xl bg-primary/10 text-primary"><Rocket className="size-8" /></div><p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Pronto para configurar</p><h2 className="mt-2 font-heading text-2xl font-semibold tracking-tight">Novo cenário de voo</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">Informe as medições realizadas em campo. O cálculo será executado neste aparelho e os resultados ficarão salvos localmente.</p><div className="mt-6 flex flex-wrap justify-center gap-2">{selectedRocket ? <><Badge variant="secondary">Pacote v{selectedRocket.manifest.versao_dados}</Badge><Badge variant="secondary">RocketPy {selectedRocket.manifest.rocketpy_version}</Badge><Badge variant="secondary">Base {selectedRocket.manifest.ambiente.elevacao_m} m ASL</Badge></> : <><Badge variant="secondary">Motor {vehicle === 'atlas' ? 'Proton' : 'BATES'}</Badge><Badge variant="secondary">Arrasto {vehicle === 'atlas' ? 'OpenRocket' : 'RASAero'}</Badge><Badge variant="secondary">Base {vehicle === 'atlas' ? '488' : '493'} m ASL</Badge></>}</div></div></CardContent>
             </Card>
           )}
