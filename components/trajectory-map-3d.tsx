@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Globe2,
   Focus,
+  Globe2,
   Maximize2,
+  Minimize2,
   Mountain,
   Pause,
   Play,
@@ -47,6 +48,8 @@ type TrajectoryMap3DProps = {
     diameter_m: number;
   }>;
   recoveryEnabled?: boolean;
+  flightDuration?: number | null;
+  apogeeTime?: number | null;
 };
 
 type PlaybackState = {
@@ -75,10 +78,13 @@ export function TrajectoryMap3D({
   parachuteDeploymentTime,
   parachuteEvents,
   recoveryEnabled = true,
+  flightDuration,
+  apogeeTime,
 }: TrajectoryMap3DProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [frameKey, setFrameKey] = useState(0);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [status, setStatus] = useState<MapStatus>({ state: 'loading' });
   const [playback, setPlayback] = useState<PlaybackState>(INITIAL_PLAYBACK);
   const [cameraMode, setCameraMode] = useState<'overview' | 'rocket'>('overview');
@@ -97,13 +103,21 @@ export function TrajectoryMap3D({
       parachuteDeploymentTime,
       parachuteEvents,
       recoveryEnabled,
+      flightDuration,
+      apogeeTime,
     });
-  }, [animationTrajectory, hasAnimation, kmlContent, parachuteDeploymentTime, parachuteEvents, postToMap, recoveryEnabled, vehicle]);
-
-  useEffect(() => {
-    setPlayback(INITIAL_PLAYBACK);
-    setCameraMode('overview');
-  }, [animationTrajectory, kmlContent]);
+  }, [
+    animationTrajectory,
+    apogeeTime,
+    flightDuration,
+    hasAnimation,
+    kmlContent,
+    parachuteDeploymentTime,
+    parachuteEvents,
+    postToMap,
+    recoveryEnabled,
+    vehicle,
+  ]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -120,6 +134,7 @@ export function TrajectoryMap3D({
         });
       }
       if (message?.type === 'TRAJECTORY_ANIMATION_READY') {
+        setCameraMode('overview');
         setPlayback({
           ready: true,
           currentTime: Number(message.currentTime) || 0,
@@ -147,24 +162,60 @@ export function TrajectoryMap3D({
     return () => window.removeEventListener('message', onMessage);
   }, [sendTrajectory]);
 
-  async function openFullscreen() {
-    if (!containerRef.current?.requestFullscreen) return;
-    await containerRef.current.requestFullscreen();
+  useEffect(() => {
+    postToMap({ type: 'RESIZE_TRAJECTORY_MAP' });
+    const timer = window.setTimeout(() => {
+      postToMap({ type: 'RESIZE_TRAJECTORY_MAP' });
+    }, 120);
+
+    if (!isExpanded) {
+      return () => window.clearTimeout(timer);
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const onNativeBack = (event: Event) => {
+      event.stopImmediatePropagation();
+      setIsExpanded(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsExpanded(false);
+      }
+    };
+
+    window.addEventListener('korvo:native-back', onNativeBack, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(timer);
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('korvo:native-back', onNativeBack, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isExpanded, postToMap]);
+
+  function toggleExpanded() {
+    setIsExpanded((current) => !current);
   }
 
   function retry() {
     setStatus({ state: 'loading' });
     setPlayback(INITIAL_PLAYBACK);
+    setCameraMode('overview');
     setFrameKey((current) => current + 1);
   }
 
   function setPlaying(playing: boolean) {
+    if (!playback.ready) return;
     setPlayback((current) => ({ ...current, playing }));
     postToMap({ type: 'SET_TRAJECTORY_ANIMATION_PLAYING', playing });
   }
 
-  function setAnimationTime(value: number) {
-    const time = Math.min(playback.duration, Math.max(0, value));
+  function setAnimationTime(rawValue: number | readonly number[]) {
+    if (!playback.ready) return;
+    const numeric = Array.isArray(rawValue) ? Number(rawValue[0]) : Number(rawValue);
+    const time = Math.min(playback.duration, Math.max(0, numeric || 0));
     setPlayback((current) => ({ ...current, currentTime: time, playing: false }));
     postToMap({ type: 'SET_TRAJECTORY_ANIMATION_TIME', time_s: time });
   }
@@ -174,141 +225,204 @@ export function TrajectoryMap3D({
   }
 
   function toggleCameraMode() {
+    if (!playback.ready) return;
     const nextMode = cameraMode === 'rocket' ? 'overview' : 'rocket';
     setCameraMode(nextMode);
     postToMap({ type: 'SET_TRAJECTORY_CAMERA_MODE', mode: nextMode });
   }
 
+  const playButtonTone =
+    vehicle === 'atlas'
+      ? 'bg-[#2b95ff] text-[#04101f] hover:bg-[#4aa6ff]'
+      : vehicle === 'calliope'
+        ? 'bg-[#a855f7] text-white hover:bg-[#b975f9]'
+        : 'bg-[#ff2a9d] text-[#16030d] hover:bg-[#ff4db0]';
+
+  const activeBadgeTone =
+    vehicle === 'atlas'
+      ? 'border-blue-300/35 bg-blue-500/25 text-blue-100'
+      : vehicle === 'calliope'
+        ? 'border-purple-300/35 bg-purple-500/25 text-purple-100'
+        : 'border-pink-300/35 bg-pink-500/25 text-pink-100';
+
+  const playLabel = playback.playing
+    ? 'Pausar'
+    : playback.currentTime > 0.1 && playback.currentTime < playback.duration - 0.1
+      ? 'Continuar'
+      : 'Iniciar voo';
+
   return (
     <div
       ref={containerRef}
-      className="relative isolate overflow-hidden rounded-2xl border border-black/10 bg-[#05070a] shadow-inner fullscreen:h-screen fullscreen:w-screen fullscreen:rounded-none"
+      className={
+        isExpanded
+          ? 'fixed inset-0 z-50 flex flex-col justify-between bg-[#060910] text-white'
+          : 'relative isolate flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#070b12] text-white shadow-xl'
+      }
     >
-      <iframe
-        key={frameKey}
-        ref={iframeRef}
-        src="/trajectory-map.html"
-        title="Mapa 3D interativo da trajetória do foguete"
-        className="h-[430px] w-full border-0 sm:h-[520px]"
-        onLoad={sendTrajectory}
-        allow="fullscreen"
-      />
-
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-3 bg-gradient-to-b from-black/75 via-black/25 to-transparent p-3 sm:p-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap gap-2">
-            <Badge className="border-white/15 bg-black/55 text-white backdrop-blur-md hover:bg-black/55">
-              <Globe2 className="size-3.5" />
-              {status.state === 'ready'
-                ? `${status.pointCount.toLocaleString('pt-BR')} pontos`
-                : status.state === 'error'
-                  ? 'Mapa indisponível'
-                  : 'Carregando mapa'}
+      {/* Top Status & Expand/Minimize Bar — safely below Android notification bar when expanded */}
+      <div
+        className={
+          isExpanded
+            ? 'flex shrink-0 items-center justify-between gap-3 border-b border-white/12 bg-[#090e18]/95 px-4 pb-3 pt-[max(env(safe-area-inset-top,0px),48px)]'
+            : 'flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#0a0f1a] px-3 py-2.5 sm:px-4'
+        }
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
+          <Badge className="border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.08]">
+            <Globe2 className="size-3.5" />
+            {status.state === 'ready'
+              ? `${status.pointCount.toLocaleString('pt-BR')} pontos`
+              : status.state === 'error'
+                ? 'Mapa indisponível'
+                : 'Carregando mapa'}
+          </Badge>
+          {status.state === 'ready' ? (
+            <Badge className="border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.08]">
+              {status.offline ? <WifiOff className="size-3.5" /> : <Satellite className="size-3.5" />}
+              {status.offline ? 'Recorte offline' : 'Satélite + relevo'}
             </Badge>
-            {status.state === 'ready' ? (
-              <Badge className="border-white/15 bg-black/55 text-white backdrop-blur-md hover:bg-black/55">
-                {status.offline ? <WifiOff className="size-3.5" /> : <Satellite className="size-3.5" />}
-                {status.offline ? 'Recorte offline' : 'Satélite + relevo'}
-              </Badge>
-            ) : null}
-            {status.state === 'ready' ? (
-              <Badge className="hidden border-white/15 bg-black/55 text-white backdrop-blur-md hover:bg-black/55 sm:inline-flex">
-                <Mountain className="size-3.5" /> Terreno real
-              </Badge>
-            ) : null}
-            {playback.ready ? (
-              <Badge className={vehicle === 'atlas'
-                ? 'border-blue-300/30 bg-blue-500/80 text-white backdrop-blur-md hover:bg-blue-500/80'
-                : vehicle === 'calliope'
-                  ? 'border-purple-300/30 bg-purple-500/80 text-white backdrop-blur-md hover:bg-purple-500/80'
-                  : 'border-pink-300/30 bg-pink-500/80 text-white backdrop-blur-md hover:bg-pink-500/80'}>
-                <Play className="size-3.5" /> Animação 6-DOF
-              </Badge>
-            ) : null}
-          </div>
-          <p className="mt-2 hidden max-w-sm text-xs leading-5 text-white/75 sm:block">
-            {cameraMode === 'rocket'
-              ? 'Câmera centrada no foguete. Arraste para orbitar e use a roda ou pinça para aproximar.'
-              : 'Arraste para girar. Use a roda ou o gesto de pinça para aproximar.'}
-          </p>
+          ) : null}
+          {status.state === 'ready' ? (
+            <Badge className="hidden border-white/15 bg-white/[0.08] text-white hover:bg-white/[0.08] sm:inline-flex">
+              <Mountain className="size-3.5" /> Terreno real
+            </Badge>
+          ) : null}
+          {playback.ready ? (
+            <Badge className={activeBadgeTone}>
+              <Play className="size-3.5" /> {hasAnimation ? 'Animação 6-DOF' : 'Animação 3D'}
+            </Badge>
+          ) : null}
         </div>
+
         <Button
           type="button"
-          size="icon-sm"
-          variant="secondary"
-          className="pointer-events-auto shrink-0 border-white/15 bg-black/55 text-white backdrop-blur-md hover:bg-black/75"
-          onClick={() => void openFullscreen()}
-          aria-label="Abrir mapa em tela cheia"
-          title="Tela cheia"
+          size="sm"
+          variant="outline"
+          className="h-9 shrink-0 rounded-xl border-white/20 bg-white/[0.08] px-3 text-xs font-semibold text-white hover:bg-white/15"
+          onClick={toggleExpanded}
+          aria-label={isExpanded ? 'Sair da tela cheia' : 'Expandir mapa 3D'}
+          title={isExpanded ? 'Minimizar mapa' : 'Tela cheia'}
         >
-          <Maximize2 />
+          {isExpanded ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
+          <span>{isExpanded ? 'Reduzir' : 'Expandir'}</span>
         </Button>
       </div>
 
-      {playback.ready ? (
-        <div className="absolute inset-x-3 bottom-3 z-10 rounded-xl border border-white/15 bg-black/72 p-3 text-white shadow-2xl backdrop-blur-md sm:inset-x-4 sm:bottom-4">
-          <div className="flex items-center gap-3">
+      {/* Central 3D Map Region */}
+      <div
+        className={
+          isExpanded
+            ? 'flex min-h-0 flex-1 flex-col justify-center px-3 py-3 sm:px-6 sm:py-5'
+            : 'w-full'
+        }
+      >
+        <div
+          className={
+            isExpanded
+              ? 'relative mx-auto h-full max-h-[68vh] w-full max-w-6xl overflow-hidden rounded-2xl border border-white/15 bg-[#05070a] shadow-[0_20px_70px_rgba(0,0,0,0.65)] sm:max-h-[76vh]'
+              : 'relative h-[390px] w-full bg-[#05070a] sm:h-[490px]'
+          }
+        >
+          <iframe
+            key={frameKey}
+            ref={iframeRef}
+            src="/trajectory-map.html"
+            title="Mapa 3D interativo da trajetória do foguete"
+            className="h-full w-full border-0 fullscreen:h-full"
+            onLoad={sendTrajectory}
+            allow="fullscreen"
+          />
+
+          {status.state === 'error' ? (
+            <div className="absolute inset-0 z-20 grid place-items-center bg-[#07090d]/95 p-6 text-center text-white">
+              <div className="max-w-sm">
+                <div className="mx-auto grid size-12 place-items-center rounded-full bg-white/10">
+                  <WifiOff className="size-5 text-amber-300" />
+                </div>
+                <p className="mt-4 font-semibold">Não foi possível carregar o mapa 3D</p>
+                <p className="mt-2 text-sm leading-6 text-white/65">{status.message}</p>
+                <Button type="button" variant="secondary" className="mt-4" onClick={retry}>
+                  <RefreshCcw /> Tentar novamente
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Bottom Dedicated Flight Playback & Camera Controls — safely above Android gesture bar */}
+      <div
+        className={
+          isExpanded
+            ? 'shrink-0 border-t border-white/12 bg-[#090e18]/95 px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),28px)]'
+            : 'shrink-0 border-t border-white/10 bg-[#0a0f1a] p-3 sm:px-4'
+        }
+      >
+        <div className="mx-auto max-w-6xl space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={!playback.ready}
+                className={`h-10 rounded-xl px-4 font-semibold shadow-md disabled:bg-white/10 disabled:text-white/45 ${playButtonTone}`}
+                onClick={() => setPlaying(!playback.playing)}
+                aria-label={playback.playing ? 'Pausar animação do voo' : 'Iniciar animação do voo'}
+              >
+                {playback.playing ? <Pause className="size-4" /> : <Play className="size-4" />}
+                <span>{playback.ready ? playLabel : 'Preparando voo…'}</span>
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!playback.ready}
+                className="h-10 rounded-xl border-white/18 bg-white/[0.06] px-3 text-white hover:bg-white/14 disabled:opacity-40"
+                onClick={resetAnimation}
+                aria-label="Voltar ao início do voo"
+                title="Reiniciar do lançamento"
+              >
+                <RotateCcw className="size-4" />
+              </Button>
+            </div>
+
             <Button
               type="button"
-              size="icon-sm"
-              variant="secondary"
-              className="shrink-0 bg-white/12 text-white hover:bg-white/20"
-              onClick={() => setPlaying(!playback.playing)}
-              aria-label={playback.playing ? 'Pausar animação' : 'Reproduzir animação'}
-            >
-              {playback.playing ? <Pause /> : <Play />}
-            </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              className="shrink-0 text-white hover:bg-white/12 hover:text-white"
-              onClick={resetAnimation}
-              aria-label="Voltar ao início da animação"
-            >
-              <RotateCcw />
-            </Button>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant={cameraMode === 'rocket' ? 'secondary' : 'ghost'}
-              className="shrink-0 text-white hover:bg-white/12 hover:text-white"
+              size="sm"
+              variant="outline"
+              disabled={!playback.ready}
+              className={`h-10 rounded-xl px-3 text-xs font-semibold disabled:opacity-40 ${
+                cameraMode === 'rocket'
+                  ? activeBadgeTone
+                  : 'border-white/18 bg-white/[0.06] text-white hover:bg-white/14'
+              }`}
               onClick={toggleCameraMode}
-              aria-label={cameraMode === 'rocket' ? 'Voltar à visão da trajetória' : 'Acompanhar o foguete de perto'}
-              title={cameraMode === 'rocket' ? 'Visão da trajetória' : 'Câmera próxima do foguete'}
+              aria-label={cameraMode === 'rocket' ? 'Voltar à visão geral da trajetória' : 'Focar câmera no foguete'}
             >
-              <Focus />
+              <Focus className="size-4" />
+              <span>{cameraMode === 'rocket' ? 'Visão geral' : 'Seguir foguete'}</span>
             </Button>
+          </div>
+
+          <div className="flex items-center gap-3">
             <Slider
               value={playback.currentTime}
               min={0}
               max={Math.max(playback.duration, 0.1)}
               step={0.05}
-              onValueChange={(value) => setAnimationTime(Number(value))}
-              aria-label="Tempo da animação"
+              disabled={!playback.ready}
+              onValueChange={setAnimationTime}
+              aria-label="Linha do tempo do voo"
               className="min-w-0 flex-1"
             />
-            <span className="w-[88px] shrink-0 text-right font-mono text-[11px] text-white/80 sm:w-[112px] sm:text-xs">
+            <span className="w-[96px] shrink-0 text-right font-mono text-[11px] text-white/85 sm:w-[116px] sm:text-xs">
               {formatTime(playback.currentTime)} / {formatTime(playback.duration)}
             </span>
           </div>
         </div>
-      ) : null}
-
-      {status.state === 'error' ? (
-        <div className="absolute inset-0 z-20 grid place-items-center bg-[#07090d]/95 p-6 text-center text-white">
-          <div className="max-w-sm">
-            <div className="mx-auto grid size-12 place-items-center rounded-full bg-white/10">
-              <WifiOff className="size-5 text-amber-300" />
-            </div>
-            <p className="mt-4 font-semibold">Não foi possível carregar o mapa 3D</p>
-            <p className="mt-2 text-sm leading-6 text-white/65">{status.message}</p>
-            <Button type="button" variant="secondary" className="mt-4" onClick={retry}>
-              <RefreshCcw /> Tentar novamente
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      </div>
     </div>
   );
 }

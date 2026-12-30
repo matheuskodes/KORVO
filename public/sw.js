@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rocket-console-offline-v22';
+const CACHE_NAME = 'rocket-console-offline-v23';
 const READY_MARKER = '/__rocket_console_offline_ready__';
 const MAP_ASSET_MANIFEST = '/map-offline-assets.json';
 const SATELLITE_ORIGIN = 'https://tiles.maps.eox.at';

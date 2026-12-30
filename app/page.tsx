@@ -236,7 +236,7 @@ const DEIMOS_FORM: FormState = {
   flight_case: 'nominal',
   custom_altitude_m: '300',
   verbose: 'true',
-  animate_trajectory: false,
+  animate_trajectory: true,
   atmosphere_mode: 'forecast',
   random_seed: 1202,
 };
@@ -260,7 +260,7 @@ const ATLAS_FORM: FormState = {
   flight_case: 'nominal',
   custom_altitude_m: '450',
   verbose: 'true',
-  animate_trajectory: false,
+  animate_trajectory: true,
   atmosphere_mode: 'forecast',
   random_seed: 1202,
 };
@@ -703,6 +703,12 @@ export default function Home() {
     if (!localStorage.getItem(plotPreferenceMigrationKey)) {
       nextForm.verbose = 'true';
       localStorage.setItem(plotPreferenceMigrationKey, '1');
+    }
+
+    const animatePreferenceMigrationKey = `korvo:animate-default-v1:${nextVehicle}`;
+    if (!localStorage.getItem(animatePreferenceMigrationKey)) {
+      nextForm.animate_trajectory = true;
+      localStorage.setItem(animatePreferenceMigrationKey, '1');
     }
 
     try {
@@ -1487,6 +1493,8 @@ export default function Home() {
                       parachuteDeploymentTime={result.deterministic.parachute_event_time_s}
                       parachuteEvents={result.deterministic.parachute_events}
                       recoveryEnabled={form.flight_case !== 'ballistic'}
+                      flightDuration={result.deterministic.flight_time_s}
+                      apogeeTime={result.deterministic.apogee_time_s}
                     />
                   ) : (
                     <div className="grid min-h-[320px] place-items-center rounded-2xl border border-dashed border-border bg-muted/35 p-8 text-center">

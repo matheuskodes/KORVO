@@ -918,45 +918,9 @@
           if (animationState.playing) animationFrame = requestAnimationFrame(animateFrame);
         }
 
-        async function prepareAnimation(rawSamples, vehicle, recoveryOptions = {}) {
+        function setupAnimationFromSamples(samples, vehicle, recoveryOptions = {}) {
+          if (!Array.isArray(samples) || samples.length < 2) return;
           const visual = VEHICLE_VISUALS[vehicle] || VEHICLE_VISUALS.deimos;
-          const validSamples = rawSamples
-            .filter((sample) =>
-              [
-                sample.time_s,
-                sample.latitude_deg,
-                sample.longitude_deg,
-                sample.altitude_agl_m,
-                sample.e0,
-                sample.e1,
-                sample.e2,
-                sample.e3,
-              ].every(Number.isFinite),
-            )
-            .sort((left, right) => left.time_s - right.time_s);
-          if (validSamples.length < 2) return;
-
-          const elevatedSamples = await addGroundHeights(
-            validSamples.map((sample) => ({
-              ...sample,
-              longitude: sample.longitude_deg,
-              latitude: sample.latitude_deg,
-              altitudeAgl: Math.max(0, sample.altitude_agl_m),
-            })),
-          );
-          const samples = elevatedSamples.map((sample) => {
-            const position = Cesium.Cartesian3.fromDegrees(
-              sample.longitude,
-              sample.latitude,
-              sample.absoluteAltitude,
-            );
-            return {
-              time: sample.time_s,
-              position,
-              orientation: rocketOrientation(sample, position, vehicle),
-              altitudeAgl: sample.altitudeAgl,
-            };
-          });
           const apogeeSample = samples.reduce((highest, sample) =>
             sample.altitudeAgl > highest.altitudeAgl ? sample : highest,
           );
@@ -1165,6 +1129,162 @@
           });
         }
 
+        async function prepareAnimation(rawSamples, vehicle, recoveryOptions = {}) {
+          const validSamples = rawSamples
+            .filter((sample) =>
+              [
+                sample.time_s,
+                sample.latitude_deg,
+                sample.longitude_deg,
+                sample.altitude_agl_m,
+                sample.e0,
+                sample.e1,
+                sample.e2,
+                sample.e3,
+              ].every(Number.isFinite),
+            )
+            .sort((left, right) => left.time_s - right.time_s);
+          if (validSamples.length < 2) return false;
+
+          const elevatedSamples = await addGroundHeights(
+            validSamples.map((sample) => ({
+              ...sample,
+              longitude: sample.longitude_deg,
+              latitude: sample.latitude_deg,
+              altitudeAgl: Math.max(0, sample.altitude_agl_m),
+            })),
+          );
+          const samples = elevatedSamples.map((sample) => {
+            const position = Cesium.Cartesian3.fromDegrees(
+              sample.longitude,
+              sample.latitude,
+              sample.absoluteAltitude,
+            );
+            return {
+              time: sample.time_s,
+              position,
+              orientation: rocketOrientation(sample, position, vehicle),
+              altitudeAgl: sample.altitudeAgl,
+            };
+          });
+          setupAnimationFromSamples(samples, vehicle, recoveryOptions);
+          return true;
+        }
+
+        function tangentOrientationAt(position, tangentWorld, vehicle) {
+          const enuTransform = Cesium.Transforms.eastNorthUpToFixedFrame(position);
+          const enuRotation = Cesium.Matrix4.getMatrix3(enuTransform, new Cesium.Matrix3());
+          const east = Cesium.Matrix3.getColumn(enuRotation, 0, new Cesium.Cartesian3());
+          const north = Cesium.Matrix3.getColumn(enuRotation, 1, new Cesium.Cartesian3());
+          const up = Cesium.Matrix3.getColumn(enuRotation, 2, new Cesium.Cartesian3());
+
+          const bodyZ = Cesium.Cartesian3.magnitudeSquared(tangentWorld) > 1e-8
+            ? Cesium.Cartesian3.normalize(tangentWorld, new Cesium.Cartesian3())
+            : Cesium.Cartesian3.clone(up, new Cesium.Cartesian3());
+
+          const refAxis = Math.abs(Cesium.Cartesian3.dot(bodyZ, north)) < 0.96 ? north : east;
+          const bodyX = Cesium.Cartesian3.normalize(
+            Cesium.Cartesian3.cross(refAxis, bodyZ, new Cesium.Cartesian3()),
+            new Cesium.Cartesian3(),
+          );
+          const bodyY = Cesium.Cartesian3.normalize(
+            Cesium.Cartesian3.cross(bodyZ, bodyX, new Cesium.Cartesian3()),
+            new Cesium.Cartesian3(),
+          );
+
+          const bodyToFixed = Cesium.Matrix3.clone(Cesium.Matrix3.IDENTITY, new Cesium.Matrix3());
+          Cesium.Matrix3.setColumn(bodyToFixed, 0, bodyX, bodyToFixed);
+          Cesium.Matrix3.setColumn(bodyToFixed, 1, bodyY, bodyToFixed);
+          Cesium.Matrix3.setColumn(bodyToFixed, 2, bodyZ, bodyToFixed);
+
+          const modelToBody = Cesium.Matrix3.fromRotationY(
+            VEHICLE_VISUALS[vehicle]?.modelToBodyRotation
+              ?? VEHICLE_VISUALS.deimos.modelToBodyRotation,
+            new Cesium.Matrix3(),
+          );
+          const modelToFixed = Cesium.Matrix3.multiply(
+            bodyToFixed,
+            modelToBody,
+            new Cesium.Matrix3(),
+          );
+          return Cesium.Quaternion.fromRotationMatrix(modelToFixed, new Cesium.Quaternion());
+        }
+
+        function prepareFallbackAnimation(elevatedPoints, vehicle, flightDuration, apogeeTime, recoveryOptions = {}) {
+          if (!Array.isArray(elevatedPoints) || elevatedPoints.length < 2) return;
+          const maxSamples = 240;
+          let selectedPoints = elevatedPoints;
+          if (elevatedPoints.length > maxSamples) {
+            let rawApogeeIdx = 0;
+            for (let i = 1; i < elevatedPoints.length; i += 1) {
+              if (elevatedPoints[i].altitudeAgl > elevatedPoints[rawApogeeIdx].altitudeAgl) {
+                rawApogeeIdx = i;
+              }
+            }
+            const step = Math.ceil(elevatedPoints.length / maxSamples);
+            const indices = new Set([0, rawApogeeIdx, elevatedPoints.length - 1]);
+            for (let i = 0; i < elevatedPoints.length; i += step) indices.add(i);
+            selectedPoints = [...indices].sort((a, b) => a - b).map((idx) => elevatedPoints[idx]);
+          }
+
+          const cartesianPoints = selectedPoints.map((pt) =>
+            Cesium.Cartesian3.fromDegrees(pt.longitude, pt.latitude, pt.absoluteAltitude),
+          );
+
+          let apogeeIndex = 0;
+          for (let i = 1; i < selectedPoints.length; i += 1) {
+            if (selectedPoints[i].altitudeAgl > selectedPoints[apogeeIndex].altitudeAgl) {
+              apogeeIndex = i;
+            }
+          }
+          if (apogeeIndex === 0) apogeeIndex = Math.min(1, selectedPoints.length - 1);
+
+          const totalTime = Number(flightDuration) > 1 ? Number(flightDuration) : 110;
+          const targetApogeeTime = Number(apogeeTime) > 0.5 && Number(apogeeTime) < totalTime - 0.5
+            ? Number(apogeeTime)
+            : Math.max(3.5, totalTime * 0.18);
+
+          const cumulativeDist = new Float64Array(selectedPoints.length);
+          for (let i = 1; i < selectedPoints.length; i += 1) {
+            cumulativeDist[i] = cumulativeDist[i - 1]
+              + Math.max(0.01, Cesium.Cartesian3.distance(cartesianPoints[i - 1], cartesianPoints[i]));
+          }
+
+          const ascentTotal = Math.max(0.01, cumulativeDist[apogeeIndex]);
+          const descentTotal = Math.max(
+            0.01,
+            cumulativeDist[selectedPoints.length - 1] - cumulativeDist[apogeeIndex],
+          );
+
+          const samples = selectedPoints.map((pt, i) => {
+            let time = 0;
+            if (i <= apogeeIndex) {
+              const frac = cumulativeDist[i] / ascentTotal;
+              time = targetApogeeTime * frac;
+            } else {
+              const frac = (cumulativeDist[i] - cumulativeDist[apogeeIndex]) / descentTotal;
+              time = targetApogeeTime + (totalTime - targetApogeeTime) * frac;
+            }
+            const prevPos = cartesianPoints[Math.max(0, i - 1)];
+            const nextPos = cartesianPoints[Math.min(cartesianPoints.length - 1, i + 1)];
+            const tangent = Cesium.Cartesian3.subtract(nextPos, prevPos, new Cesium.Cartesian3());
+            return {
+              time,
+              position: cartesianPoints[i],
+              orientation: tangentOrientationAt(cartesianPoints[i], tangent, vehicle),
+              altitudeAgl: pt.altitudeAgl,
+            };
+          });
+
+          for (let i = 1; i < samples.length; i += 1) {
+            if (samples[i].time <= samples[i - 1].time) {
+              samples[i].time = samples[i - 1].time + 0.02;
+            }
+          }
+
+          setupAnimationFromSamples(samples, vehicle, recoveryOptions);
+        }
+
         async function renderTrajectory(
           kmlContent,
           vehicle,
@@ -1172,6 +1292,8 @@
           parachuteDeploymentTime,
           parachuteEvents,
           recoveryEnabled,
+          flightDuration,
+          apogeeTime,
         ) {
           const rawPoints = readTrajectory(kmlContent);
           const points = await addGroundHeights(rawPoints);
@@ -1212,8 +1334,16 @@
           addMarker(apogee, `Apogeu ${Math.round(apogee.altitudeAgl)} m AGL`, accent);
           addMarker(points[points.length - 1], 'Impacto', Cesium.Color.fromCssColorString('#ff625f'));
 
-          if (Array.isArray(animationTrajectory)) {
-            await prepareAnimation(animationTrajectory, vehicle, {
+          let animatedWith6Dof = false;
+          if (Array.isArray(animationTrajectory) && animationTrajectory.length >= 2) {
+            animatedWith6Dof = await prepareAnimation(animationTrajectory, vehicle, {
+              deploymentTime: parachuteDeploymentTime,
+              events: parachuteEvents,
+              enabled: recoveryEnabled,
+            });
+          }
+          if (!animatedWith6Dof) {
+            prepareFallbackAnimation(points, vehicle, flightDuration, apogeeTime, {
               deploymentTime: parachuteDeploymentTime,
               events: parachuteEvents,
               enabled: recoveryEnabled,
@@ -1272,8 +1402,19 @@
           viewer.scene.screenSpaceCameraController.minimumZoomDistance = OVERVIEW_MINIMUM_ZOOM;
           viewer.scene.screenSpaceCameraController.maximumZoomDistance = OVERVIEW_MAXIMUM_ZOOM;
 
+          function handleViewportResize() {
+            if (!viewer) return;
+            viewer.resize();
+            viewer.scene.requestRender();
+          }
+          window.addEventListener('resize', handleViewportResize);
+
           window.addEventListener('message', (event) => {
             if (event.origin !== window.location.origin) return;
+            if (event.data?.type === 'RESIZE_TRAJECTORY_MAP') {
+              handleViewportResize();
+              setTimeout(handleViewportResize, 80);
+            }
             if (event.data?.type === 'LOAD_TRAJECTORY_KML') {
               renderTrajectory(
                 event.data.kmlContent,
@@ -1282,6 +1423,8 @@
                 event.data.parachuteDeploymentTime,
                 event.data.parachuteEvents,
                 event.data.recoveryEnabled,
+                event.data.flightDuration,
+                event.data.apogeeTime,
               ).catch((error) => {
                 showError(error instanceof Error ? error.message : String(error));
               });
